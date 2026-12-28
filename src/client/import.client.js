@@ -66,13 +66,25 @@
       return new URLSearchParams([...form.elements].filter(isSent).map(({ name, value }) => [name, value]));
     });
 
-  /** 押したボタン（action）で、送るものと、次の画面に渡すもの */
+  /** 貼り付けた表の行（終わりの空の行は除く）と列の数。大きすぎて、ブラウザが読み切れなければ（records の例外）null */
+  function readTable(text) {
+    try {
+      const { rows, width } = records(text);
+      return { rows: rows.slice(0, rows.findLastIndex(isFilled) + 1), width };
+    } catch {
+      return null;
+    }
+  }
+
+  /** 押したボタン（action）で、送るものと、次の画面に渡すもの。貼り付けた表が大きすぎれば、送らずに知らせて null */
   function workOf(form, action) {
     const { table, at, known } = screens[step];
     const size = Number(form.dataset.max);
     if (action === "columns") {
-      const { rows: all, width } = records(form.elements.text.value);
-      const rows = all.slice(0, all.findLastIndex(isFilled) + 1);
+      const read = readTable(form.elements.text.value);
+      find("[data-large]", form).hidden = read !== null;
+      if (!read) return null;
+      const { rows, width } = read;
       const top = rows.findIndex(isFilled) + 1;
       const text = [...rows.slice(0, top), ...rows.slice(top).filter(isFilled).slice(0, SAMPLES)].join("");
       const next = { table: { rows, width, runs: new Set() }, at: 0, known: [] };
@@ -98,17 +110,35 @@
   }
 
   /**
+   * 取り込んでいる途中（bodies のうち、pages まで返ったところ）で断られたときの、まだ入っていない行。入れた分は、直しが要るまま残った行だけ。
+   * 結果の画面から送り直したときは、どの分も前に入れてあるので、まだ送り直していない分も、いまの画面に残っている行だけ
+   */
+  function waitingOf({ rows, columns }, at, { bodies, pages }) {
+    // はじめの分が入っていなければ、後の分も、確かめただけ（send）
+    const entered = pages.filter(isDone);
+    const isAgain = isDone(main);
+    const shown = isAgain ? [...entered, ...findAll("[data-part]").slice(entered.length)] : entered;
+    const lines = shown.flatMap((on) => findAll("fieldset[id^=row-]", on)).map(({ id }) => Number(id.slice(4)));
+    const from = isAgain
+      ? Number(columns.get("skip")) + at + RUN
+      : Number.parseInt(bodies[entered.length].get("rows").slice(1)) - 1;
+    return [...lines.map((n) => rows[n - 1]), ...rows.slice(from)];
+  }
+
+  /**
    * 断られたときに、貼り付けの欄に戻す表。見出しと、まだ取り込んでいない行（1 回も取り込んでいなければ、表の全体）。行の番号が変わるので、
    * 次は新しい表として送る（前の回の番号を付けると、同じ番号の、もう入った行と取り違えられて、入らない）
    */
-  function leftOf({ table: { rows, columns, runs }, at }) {
+  function leftOf({ table, at }, work) {
+    const { rows, columns, runs } = table;
+    if (!runs.size) return rows.join("");
     const skip = Number(columns.get("skip"));
-    return (runs.size ? [...rows.slice(0, skip), ...rows.slice(skip + at)] : rows).join("");
+    return [...rows.slice(0, skip), ...(work.isRun ? waitingOf(table, at, work) : rows.slice(skip + at))].join("");
   }
 
   /** スクリプトが動くときだけのものを出す */
   function ready() {
-    for (const el of findAll("[data-file], [data-back]")) el.hidden = false;
+    for (const el of findAll("[data-file], [data-back], [data-kept]")) el.hidden = false;
     const [rest, next] = [find("[data-rest]"), find("[data-next]")];
     const count = restOf(screens[step]);
     if (!rest || count <= 0) return;
@@ -177,12 +207,15 @@
     return page;
   }
 
-  /** 返った画面を出す。見出しが変われば、次の画面に進んだことにする */
-  function show(pages, next) {
+  /** 返った画面を出す。見出しが変われば、次の画面に進んだことにする。work は、その画面が返るまでに送ったもの */
+  function show(pages, next, work) {
     const page = gather(pages);
     // 貼り付けの欄に戻るときは、入れてあったものを残す（送ったのは、表の一部だけなので）
     const [pasted, sent] = [find("#text"), find("#text", page)];
-    if (sent) sent.value = pasted?.value ?? leftOf(next);
+    if (sent) sent.value = pasted?.value ?? leftOf(next, work);
+    // 欄に残すのは、貼り付けたままの行なので、確認の画面で直したところは、戻って送り直してもらう。コートを戻す前に「次へ」を押しても残す
+    const fixed = find("[data-fixed]", page);
+    if (fixed) fixed.hidden = !work.hasFixes && !find("[data-fixed]:not([hidden])");
     const isNext = find("h1", page).textContent !== find("h1").textContent;
     swap(find("main", page).childNodes);
     if (isNext) {
@@ -287,14 +320,19 @@
     if (last.why) return stop(last, work);
     for (const form of findAll("form")) form.inert = false;
     screens[step].work = null;
-    if (!last.moved) return show(last.isOnly ? [last.page] : pages, next);
+    if (!last.moved) return show(last.isOnly ? [last.page] : pages, next, work);
     screens[step].table = null;
     location.assign(last.moved);
   }
 
-  /** 直しが要る行の CSV を保存する。フォームで送ると、本人の確認が切れていたときに画面が替わり、表が消える */
+  /**
+   * 直しが要る行の CSV を保存する。フォームで送ると、本人の確認が切れていたときに画面が替わり、表が消える。行（left）は、500 行分だと、送れる
+   * 大きさを超えることがあるので、サーバーからは見出しだけを受け取り、手元で足す
+   */
   async function save(form) {
     const body = new URLSearchParams(new FormData(form));
+    const rows = body.getAll("left").map((row) => `${row}\r\n`);
+    body.delete("left");
     body.set("do", "left");
     const file = await ask(location.pathname, body)
       .then((response) => response.blob())
@@ -303,7 +341,7 @@
     find("[data-unsaved]", form).hidden = isFile;
     if (!isFile) return;
     const link = document.createElement("a");
-    link.href = URL.createObjectURL(file);
+    link.href = URL.createObjectURL(new Blob([file, ...rows], { type: file.type }));
     link.download = "naosu.csv";
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), PATIENCE);
@@ -338,14 +376,18 @@
     if (action !== "columns" && !screens[step].table) return;
     event.preventDefault();
     if (isBusy || (action === "next" && isUnsent(form))) return;
-    const { bodies, next } = workOf(form, action);
+    const work = workOf(form, action);
+    if (!work) return;
+    const { bodies, next } = work;
     const { runs } = next.table;
     if (action === "run") runs.add(form.elements.run.value);
     for (const body of bodies) {
       body.set("do", action === "next" ? "check" : action);
       body.set("earlier", [...runs].join());
     }
-    screens[step].work = { bodies, pages: [], next, isRun: action === "run" };
+    // 直す欄のある画面から、その欄も送ったか（続きを確かめるときは、送らない）
+    const hasFixes = action !== "next" && find("[data-part]", form) !== null;
+    screens[step].work = { bodies, pages: [], next, isRun: action === "run", hasFixes };
     void go();
   });
   document.addEventListener("click", (event) => {

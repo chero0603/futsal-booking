@@ -15,7 +15,7 @@ import { setupLink } from "../../http/views/setup.ts";
 import { nameFields } from "./names.ts";
 import { RUN_KINDS, runPath } from "./runs.ts";
 import { type Common, type Sent, type Sheet, type SheetOf, tableOf } from "./sheet.ts";
-import { againBody, columnsBody, commonBody, dataBody, namesBody, partBody } from "./views.ts";
+import { againBody, columnsBody, commonBody, dataBody, namesBody, partBody, TOO_LONG } from "./views.ts";
 
 export const topOf = (o: OpenedFacility) => `/staff/t/${o.tenant.id}`;
 const linksOf = (o: OpenedFacility, { path }: Sheet) => ({
@@ -40,7 +40,6 @@ const MAX_ROWS = 2_100_000;
 const MAX_RUNS = 1000;
 /** 送られる本文のバイト数。日本語は 1 文字が 9 バイトになるので、MAX_ROWS いっぱいの日本語と、ほかの欄が入る大きさにする */
 export const MAX_BODY = 20_000_000;
-const TOO_LONG = "表の文字が多すぎます。長い文の入った列（備考など）を除いて、貼り付け直してください。";
 const MANY_RUNS = "取り込んだ回が多すぎます。まだ取り込んでいない行だけを、貼り付け直してください。";
 /** 送られたものが多すぎて、読まずに断るわけ。読めるなら null */
 function refusalOf({ text = "", rows = "", earlier = "" }: Sent) {
@@ -53,7 +52,11 @@ const nothing = ({ nothing: none, table }: Sheet["words"]) =>
 const tooMany = ({ words, path }: Sheet) =>
   `一度に取り込めるのは、${MAX_PARTS[path]} ${words.unit}までです。分けて、貼り付けてください。`;
 
-export async function dataPage(c: C, o: OpenedFacility, sheet: Sheet, text = "", errors: FieldError[] = []) {
+/**
+ * text は、送られた表。開くだけなら無い。取り込んでいる途中で、コートなどが足りなくなったら（lacks）、案内と一緒に、表を欄に残す（スクリプトは、
+ * まだ入っていない行だけを残す）
+ */
+export async function dataPage(c: C, o: OpenedFacility, sheet: Sheet, text?: string, errors: FieldError[] = []) {
   const runs = (await c.var.store.imports.list(o.tenant.id)).map((run) => ({
     href: runPath(o.tenant.id, run.kind, run.id),
     at: formatJst(run.createdAt),
@@ -68,7 +71,8 @@ export async function dataPage(c: C, o: OpenedFacility, sheet: Sheet, text = "",
     path,
     top: topOf(o),
     lack,
-    values: { text },
+    isPaused: text !== undefined,
+    values: { text: text ?? "" },
     errors,
     runs,
   });
@@ -99,22 +103,36 @@ function firstOf(table: string[][], { isHeading }: Sheet, { skip }: Sent) {
 }
 
 /**
+ * 長すぎて（MAX_TEXT）、列を合わせる画面に出せない表を断るわけ。行も多ければ、行の数を知らせる。スクリプトは、見出しと 5 行だけを、列の数
+ * （width）と一緒に送るので、行は多くない。わけを選ぶだけなので、表としては読まずに（計算の時間を使う）、はじめの MAX_TEXT 字の、引用符の外の
+ * 行を数える。切ったところで閉じていない引用符は、その後ろごと 1 つの値とする
+ */
+function longError(sheet: Sheet, { text = "", width }: Sent) {
+  const bare = text.slice(0, MAX_TEXT).replace(/"[^"]*(?:"|$)/g, "-");
+  const count = bare.split(/[\r\n]+/).filter((row) => /[^\s,]/.test(row)).length;
+  return width === undefined && count > MAX_PARTS[sheet.path] + 1 ? tooMany(sheet) : TOO_LONG;
+}
+
+/**
  * 貼り付けた表の、1 行目が見出しかと、どの列を使うかを聞く。errors が無ければ、見出しから選んでおく。長さは、はじめに聞くときだけ
  * 見る（確かめるときに列の誤りがあれば、表の行がすべての列ごと送られていて、長さは refusalOf で見てある）
  */
 function columnsPage(c: C, o: OpenedFacility, sheet: Sheet, sent: Sent, errors: FieldError[] = []) {
   const { words, columns, guess } = sheet;
   const text = sent["text"] ?? "";
-  const isLong = sent["do"] === "columns" && text.length > MAX_TEXT;
-  const { top, first, after, isHeaded, rows } = firstOf(isLong ? [] : tableOf(sent), sheet, sent);
+  if (sent["do"] === "columns" && text.length > MAX_TEXT)
+    return dataPage(c, o, sheet, text, errorOn("text", longError(sheet, sent)));
+  const { top, first, after, isHeaded, rows } = firstOf(tableOf(sent), sheet, sent);
   const headed = String(top + 1);
   // 見出しかどうかは、次の画面で選べるので、その後の行だけを数える
-  if (isLong || after.length > MAX_PARTS[sheet.path])
-    return dataPage(c, o, sheet, text, errorOn("text", tooMany(sheet)));
+  if (after.length > MAX_PARTS[sheet.path]) return dataPage(c, o, sheet, text, errorOn("text", tooMany(sheet)));
   if (top < 0 || !rows.length) return dataPage(c, o, sheet, text, errorOn("text", nothing(words)));
-  const labels = first.map((heading, i) => {
+  // 1 行目が題名だけの CSV でも、後の行の列を選べるようにする
+  const width = Math.max(...[first, ...after].map((cells) => cells.length));
+  const labels = Array.from({ length: width }, (_, i) => {
     const sample = rows.map((cells) => cells[i]).find(Boolean) ?? "";
-    return { value: String(i), label: `${(isHeaded && heading) || `${i + 1} 列目`}（例：${firstChars(sample, 20)}）` };
+    const heading = (isHeaded && first[i]) || `${i + 1} 列目`;
+    return { value: String(i), label: `${heading}（例：${firstChars(sample, 20)}）` };
   });
   const choices = [{ value: "", label: "この表には無い" }, ...labels];
   const heading = {
@@ -227,11 +245,11 @@ async function partPage<Row>(c: C, o: OpenedFacility, sheet: SheetOf<Row>, sent:
   return page(c, o, sheet, body, statusOf(errors));
 }
 
-/** 確かめる画面が持っている、直しが要る行を、1 つの CSV にして返す */
+/** 確かめる画面が持っている、直しが要る行を、1 つの CSV にして返す。行が送られなければ（スクリプトは、手元で足す）、見出しだけ */
 async function leftFile(c: C, { headings }: Sheet, sent: Sent) {
   const { left } = await c.req.parseBody({ all: true });
   const rows = z.array(z.string()).catch([]).parse([left].flat());
-  return sendCsv(c, "naosu.csv", `${csvFile([["行", ...headings(sent)]])}${rows.join("\r\n")}\r\n`);
+  return sendCsv(c, "naosu.csv", csvFile([["行", ...headings(sent)]]) + rows.map((row) => `${row}\r\n`).join(""));
 }
 
 /** 画面から送られたもの（押したボタンは do）を受け取る */
@@ -239,10 +257,11 @@ export async function receive<Row>(c: C, o: OpenedFacility, sheet: SheetOf<Row>)
   const sent = await sentValues(c);
   if (!o.fresh) return page(c, o, sheet, againBody({ ...linksOf(o, sheet), sent }), 403);
   if (sent["do"] === "left") return leftFile(c, sheet, sent);
-  if (sheet.lacks(o)) return dataPage(c, o, sheet);
-  if (sent["do"] === "columns") return columnsPage(c, o, sheet, sent);
-  const refusal = refusalOf(sent);
+  const isFirst = sent["do"] === "columns";
+  const refusal = isFirst ? null : refusalOf(sent);
   if (refusal) return dataPage(c, o, sheet, "", errorOn("text", refusal));
+  if (sheet.lacks(o)) return dataPage(c, o, sheet, sent["text"] ?? "");
+  if (isFirst) return columnsPage(c, o, sheet, sent);
   // 確かめる画面からは、読み取った行が送られる
   if (sent["rows"] !== undefined) return partPage(c, o, sheet, sent);
   const errors = sheet.columnErrors(sent);

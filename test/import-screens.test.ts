@@ -550,7 +550,9 @@ test("貼り付けた表が空のときと、100 人を超えるときは、欄�
     [" \n\t\t\n", NOBODY],
     [HEADINGS, NOBODY],
     [list(101), many],
-    ["あ".repeat(200_001), many],
+    // 文字が多すぎて、列を合わせる画面には出せなくても、行が多ければ、行の数を知らせる
+    [list(12_000), many],
+    [`名前,電話\n${'"山田","09000000000"\n'.repeat(12_000)}`, many],
   ] as const) {
     const res = await send(tab, start, "columns", { text });
     assert.deepEqual([res.status, screen(res).errors], [400, { text: error }]);
@@ -825,6 +827,45 @@ test("長すぎる表は、読む前に、次にすることを出して断る�
   const memo = await tab.post(PATH, partsOf(linesTo(100, "あ".repeat(3_000)), PICKED, 3, 100)[0]);
   await send(tab, memo, "run", AGREED);
   assert.equal(rows(app, "customer").length, 100);
+});
+
+test("見出しと 5 行だけで 20 万字を超える表は、行の数でなく、文字が多いことを知らせる。貼り付けた表は、欄に残る。ちょうど 20 万字なら進む", async (t) => {
+  const { app, tab } = await manager(t);
+  const start = await tab.get(PATH);
+  const memo = (length: number, count = 5) => HEADINGS + linesTo(count, `"${"あ\n".repeat(length / 2)}"`).join("");
+  for (const [text, width] of [
+    [sized(200_001), undefined],
+    [memo(42_000), undefined],
+    // 長い値の途中で、読むのをやめても、値の中の改行を行と数えない
+    [memo(400_000), undefined],
+    // 画面のスクリプトは、列の数を一緒に送る
+    [memo(42_000), "4"],
+    [memo(400_000), "4"],
+    [memo(2_100, 100), undefined],
+  ] as const) {
+    const body: Values = width ? { text, width } : { text };
+    const res = await keeps(app, () => send(tab, start, "columns", body));
+    const { status, heading, errors } = screen(res);
+    assert.deepEqual([status, heading, errors], [400, "お客さんの名簿を取り込む", { text: TOO_LONG }]);
+    assert.equal(sentOf(res.text)["text"], text.replaceAll("\n", "\r\n"));
+  }
+  assert.equal(screen(await send(tab, start, "columns", { text: sized(200_000) })).heading, COLUMNS_HEADING);
+});
+
+test("1 行目が題名だけの CSV でも、いちばん列の多い行までの、どの列も選べる。後の値に、囲んでいないタブがあっても同じ", async (t) => {
+  const { app, tab } = await manager(t);
+  const text = '"会員名簿\t2026年"\n名前,電話\n山\t田,09000000001\n佐藤,09000000002\n';
+  const columns = await pasted(tab, PATH, text);
+  assert.deepEqual(names(/<select id="name".*?<\/select>/s.exec(columns.text)?.[0] ?? "", /<option[^>]*>(.*?)</g), [
+    "この表には無い",
+    "1 列目（例：会員名簿\t2026年）",
+    "2 列目（例：電話）",
+  ]);
+  const confirm = await send(tab, columns, "check", { skip: "1", name: "0", phone: "1" });
+  // 題名の次の見出しの行だけが、直しが要る行になる
+  assert.deepEqual(sums(confirm.text), { ...COUNTS, total: 3, fresh: 2, restored: 0, bad: 1 });
+  await send(tab, confirm, "run", AGREED);
+  assert.deepEqual(rows(app, "customer", "phone").flat(), ["09000000001", "09000000002"]);
 });
 
 test("前に取り込んだ回の番号は、1,000 個まで。多すぎれば、読む前に断る。番号の形でないものは、使わない", async (t) => {
