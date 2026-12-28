@@ -17,7 +17,7 @@ import {
 import type { Counts } from "../../domain/event-price.ts";
 import { countText, leftOf } from "../../domain/event-status.ts";
 import { dateOf } from "../../domain/jst.ts";
-import { periodText, placeText } from "../../domain/schedule.ts";
+import { periodParts, placeText } from "../../domain/schedule.ts";
 import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { readCounts } from "../../http/entry.ts";
@@ -28,6 +28,7 @@ import { eventLink, onOpenEvent, shownKinds } from "../../http/ledger.ts";
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
 import { messageBody } from "../../http/views/pages.ts";
+import { whenText } from "../../http/views/whole.ts";
 import type { Values } from "./forms.ts";
 import { newEntryPath, rowLink } from "./roster.ts";
 import { findBody, MAX_TEXT, newEntryBody } from "./views.ts";
@@ -67,7 +68,7 @@ function refusal(c: C, o: OpenedFacility, { event, kinds }: Opened) {
 /** どちらの画面にも出すもの */
 const headOf = (o: OpenedFacility, event: Event) => ({
   event: event.name,
-  when: periodText(event),
+  when: whenText(periodParts(event)),
   count: countText(event),
   action: newEntryPath(o, event),
   back: `${eventLink(o, event.id)}#roster`,

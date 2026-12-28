@@ -273,7 +273,7 @@ await step("待つのは、いつでもやめられる。申し込みの締め�
   assert.equal(await textOf(wide.locator("p.alert")), "キャンセル待ちをやめました。");
   assert.deepEqual([await waiting(wide), waits(SCHOOL)], [[], [["並木 次郎", { general: 1 }]]]);
 
-  assert.match((await other.get("/reservations")).text, /キッズスクール（1人）/);
+  assert.match((await other.get("/reservations")).text, /キッズスクール<span class="unit">（1人）<\/span>/);
   await staff.goto(`${LIST}/${SCHOOL}/edit`);
   await staff.selectOption("#closeHours", "336");
   await press(staff, "保存する");

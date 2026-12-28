@@ -30,7 +30,22 @@ import {
   runOf,
   sender,
 } from "./importing.ts";
-import { book, type Form, FRIDAY, h, names, NOW, opened, panelOf, PHONE, plain, SAME, send, TOP } from "./ledger.ts";
+import {
+  book,
+  type Form,
+  FRIDAY,
+  h,
+  joined,
+  names,
+  NOW,
+  opened,
+  panelOf,
+  PHONE,
+  plain,
+  SAME,
+  send,
+  TOP,
+} from "./ledger.ts";
 
 const HANAKO = { phone: "09000000002", known: "09000000002", name: "鈴木 花子" };
 /** 予約の画面のパスから、「今日」の画面の行の印 */
@@ -40,7 +55,7 @@ const list = (html: string) => names(html, /<li id="b-[^>]*>(.*?)<\/li>/gs).map(
 /** 1 件の行の、状態の文と、押せるボタン */
 function rowOf(html: string, path: string) {
   const row = new RegExp(`<li id="${rowId(path)}"[^>]*>(.*?)</li>`, "s").exec(html)?.[1] ?? assert.fail("行が無い");
-  const [state = null] = names(row, /<form [^>]*><strong>([^<]*)</g);
+  const [state = null] = names(joined(row), /<form [^>]*><strong>([^<]*)</g);
   return { state, buttons: names(row, /<button [^>]*>([^<]*)</g) };
 }
 const saved = (app: App) => rows(app, "booking", "status", "cancelFee");

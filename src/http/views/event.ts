@@ -3,10 +3,11 @@
 import { html } from "hono/html";
 import type { Html } from "./layout.ts";
 import { type Sign, signList } from "./signs.ts";
+import { whenText } from "./whole.ts";
 
 export type EventDetails = {
   signs: Sign[];
-  facts: { label: string; value: string }[];
+  facts: { label: string; value: Html | string }[];
   /** 料金の単位（1 人・1 チーム） */
   unit: string;
   prices: { kind: string; visitor: string; member: string }[];
@@ -33,21 +34,22 @@ const priceTable = (
 )}</tbody></table>`;
 
 /**
- * イベントの札（施設のページ）。status は、いまの状態（例: あと 3 人で開催）。place は種類とコート、price は料金（例: 1 人 1,000円から）
+ * イベントの札（施設のページ）。day と hours は日付と時刻、status は、いまの状態（例: あと 3 人で開催）。place は種類とコート、price は料金（例: 1 人 1,000円から）
  */
 export type EventCard = {
   href: string;
   name: string;
   status: string;
   signs: Sign[];
-  period: string;
+  day: string;
+  hours: string;
   place: string;
   price: string;
 };
 const eventCard = (
   card: EventCard,
 ) => html`<li><a href="${card.href}"><strong>${card.name}</strong> <span class="tag">${card.status}</span>
-${signList(card.signs)}<p>${card.period}</p>
+${signList(card.signs)}<p>${whenText(card)}</p>
 <p>${card.place}</p>${card.price ? html`<p>${card.price}</p>` : ""}</a></li>`;
 /** イベントの札の一覧。none は、1 つも無いときの文 */
 export const eventCards = ({ cards, none }: { cards: EventCard[]; none: string }): Html =>

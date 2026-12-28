@@ -89,8 +89,9 @@ ${errorSummary(v.errors)}
   v.rates.length
     ? html`<ul class="rows">${v.rates.map(
         (rate) =>
-          html`<li><div><strong>${rate.days} ${rate.hours}</strong>${rate.prices.map(
-            (price) => html`<p class="hint">${price.kind}：ビジター ${price.visitor}、メンバー ${price.member}</p>`,
+          html`<li><div><strong>${rate.days} <span class="keep">${rate.hours}</span></strong>${rate.prices.map(
+            (price) =>
+              html`<p class="hint">${price.kind}：ビジター <span class="keep">${price.visitor}</span>、メンバー <span class="keep">${price.member}</span></p>`,
           )}</div>${postButton(`${v.path}/${rate.id}/delete`, "消す", "btn btn-small")}</li>`,
       )}</ul>`
     : html`<p>まだ料金がありません。料金を入れるまで、このコートは借りられません。</p>`

@@ -106,7 +106,7 @@ export const choiceField = (v: FieldProps & { value: string; choices: Choice[] }
   );
 
 /** 付けるか外すかの欄 */
-export const checkField = (v: { id: string; label: string; checked: boolean }): Html =>
+export const checkField = (v: { id: string; label: Html | string; checked: boolean }): Html =>
   html`<label class="check"><input type="checkbox" id="${v.id}" name="${v.id}" value="1"${v.checked ? html` checked` : ""}>${v.label}</label>`;
 
 /**

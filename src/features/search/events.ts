@@ -33,7 +33,8 @@ function cardOf(event: Event, place: Place, now: Date): JoinCard {
   const isPickup = event.type === FIRST_TYPE;
   return {
     href: eventPath({ path: `/f/${facility.slug}` }, event),
-    time: isPickup ? hours : `${fullDate(dateOf(event.startAt))} ${hours}`,
+    day: isPickup ? "" : fullDate(dateOf(event.startAt)),
+    hours,
     title: isPickup ? facility.name : event.name,
     place: `${isPickup ? "" : `${facility.name}・`}${accessOf(place)}`,
     level: event.level && { id: event.level, label: LEVELS[event.level] },

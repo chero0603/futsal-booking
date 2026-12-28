@@ -61,7 +61,7 @@ test("今日から 7 日分が出て、前の週と次の週へ移れる。今�
     "12月28日",
     "12月29日",
   ]);
-  assert.match(first.text, /<strong>12月23日〜12月29日<\/strong>/);
+  assert.match(first.text, /<strong>12月23日〜<span class="unit">12月29日<\/span><\/strong>/);
   assert.match(first.text, /1月6日（水）まで、開始の1時間前まで受け付けます。/);
   assert.deepEqual(weeks(first.text), ['href="/f/umi?from=2026-12-30">次の週']);
   const second = await guest.get("/f/umi?from=2026-12-30");

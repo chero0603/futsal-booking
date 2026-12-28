@@ -2,6 +2,7 @@
 // 確かめる → 作る、の順に進む。確かめている間の回は、画面の欄で持ち回る（week-rows.ts）。1 度に出しきれない回は、作った後に、同じ複製の
 // 続きとして確かめる（propose）。使えるのは、代表者・管理者・担当者
 import { Hono } from "hono";
+import { html } from "hono/html";
 import { z } from "zod";
 import { addDays, dateOf } from "../../domain/jst.ts";
 import { fullDate, longDate, WEEK, weekdayText } from "../../domain/schedule.ts";
@@ -16,6 +17,7 @@ import { doneNotice, render } from "../../http/render.ts";
 import { dayId } from "../../http/schedule.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
 import type { Html } from "../../http/views/layout.ts";
+import { datesText } from "../../http/views/whole.ts";
 import type { Values } from "./forms.ts";
 import { placeFor } from "./place.ts";
 import {
@@ -47,7 +49,7 @@ const page = (c: C, o: OpenedFacility, title: string, body: Html, status: 200 | 
   render(c, title, body, { frame: tenantFrame(c, o), form: true, status });
 
 /** 週（月曜から日曜）の書き方 */
-const weekText = (monday: string) => `${fullDate(monday)}〜${fullDate(addDays(monday, WEEK - 1))}`;
+const weekText = (monday: string) => datesText(fullDate(monday), fullDate(addDays(monday, WEEK - 1)));
 type Counts = { events: number; closures: number };
 /** イベントと休業の数。無いほうは書かない */
 const amountOf = ({ events, closures }: Counts, joint = "・") =>
@@ -56,7 +58,7 @@ const countIn = (list: { kind: "event" | "closure" }[]): Counts => ({
   events: list.filter(({ kind }) => kind === "event").length,
   closures: list.filter(({ kind }) => kind === "closure").length,
 });
-const bookingsOf = (o: OpenedFacility, { from, bookings }: Found["source"], week: string) => ({
+const bookingsOf = (o: OpenedFacility, { from, bookings }: Found["source"], week: Html | string) => ({
   week,
   count: bookings,
   ledger: `/staff/t/${o.tenant.id}/schedule?date=${from}`,
@@ -87,7 +89,7 @@ async function weekPage(c: C, o: OpenedFacility, from: string, { sent, errors = 
     notice: notice ?? null,
     errors,
     from,
-    period: `${longDate(from)}（${weekdayText(from)}）〜${fullDate(addDays(from, WEEK - 1))}`,
+    period: datesText(`${longDate(from)}（${weekdayText(from)}）`, fullDate(addDays(from, WEEK - 1))),
     isNow: from === mondayOf(today),
     previous: at(-WEEK),
     next: at(WEEK),
@@ -96,7 +98,8 @@ async function weekPage(c: C, o: OpenedFacility, from: string, { sent, errors = 
     bookings: bookingsOf(o, source, "この週"),
     weeks: targetWeeks(from, today).map((week, i) => ({
       id: weekField(week),
-      label: weekText(week),
+      // 印の横に、1 つの文として並べる
+      label: html`<span>${weekText(week)}</span>`,
       checked: sent ? Boolean(sent[weekField(week)]) : i === 0,
     })),
     runs: runs.map((run) => ({
@@ -192,7 +195,7 @@ function checkPage(
       label: weekText(week),
       entries: list,
     })),
-    bookings: bookingsOf(o, source, `もとの週（${weekText(from)}）`),
+    bookings: bookingsOf(o, source, html`もとの週（${weekText(from)}）`),
     rest: left && restOf(o, plan),
     left: made ? `${topOf(o)}/${run}` : null,
     back: `${topOf(o)}?from=${from}`,

@@ -429,7 +429,7 @@ test("設定の「受付の QR」に、施設の名前の入った、貼る紙�
   const page = await tab.get(QR);
   assert.deepEqual(names(page.text, /aria-current="page">([^<]*)</g), ["その他", "受付の QR"]);
   const poster = /<div class="poster">(.*?)<\/div>/s.exec(page.text)?.[1] ?? assert.fail("紙が無い");
-  assert.equal(plain(poster), "うみ 受付は、スマホでできます カメラで読んで 「受付する」を押してください");
+  assert.equal(plain(poster), "うみ 受付は、スマホでできます カメラで読んで「受付する」を押してください");
   assert.match(plain(page.text), /写真に撮られて外から使われたときは、QR を作り直すと、前の QR は使えなくなります。/);
   assert.deepEqual(screen(page).links, [`${QR}/renew QR を作り直す`]);
   const BEFORE = "お客さんがこの QR を使えるのは、施設を公開した後です。";
@@ -540,7 +540,7 @@ test("「受付」を押すと、ブラウザでは、スマホのカメラで�
   assert.deepEqual([guide.status, screen(guide).title], [200, "受付"]);
   assert.equal(
     plain(mainOf(guide.text)),
-    "受付の QR を、 スマホのカメラで 読んでください 施設の入口や受付に貼ってあります。 読んで開いた画面で「受付する」を押すと、受付が済みます。 読めないときは、受付のスタッフに声をかけてください。 予約の一覧",
+    "受付の QR を、スマホのカメラで読んでください 施設の入口や受付に貼ってあります。 読んで開いた画面で「受付する」を押すと、受付が済みます。 読めないときは、受付のスタッフに声をかけてください。 予約の一覧",
   );
   assert.deepEqual(screen(guide).links, ["/reservations 予約の一覧"]);
 });

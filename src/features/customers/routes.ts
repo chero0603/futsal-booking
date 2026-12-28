@@ -35,6 +35,7 @@ import {
 import { type Booking, courtName, eventLink, opened, stateOf } from "../../http/ledger.ts";
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
+import { enteredView } from "../../http/views/whole.ts";
 import { baseOf, customerList } from "./list.ts";
 import { customerMerge } from "./merge.ts";
 import { customerBody, editBody, MAX_CAUTION, MAX_NOTE, newBody, noteBody } from "./views.ts";
@@ -136,7 +137,7 @@ const entryRow = (o: OpenedFacility, entry: Entry) => ({
   startAt: entry.startAt,
   href: `${eventLink(o, entry.eventId)}#e-${entry.id}`,
   ...periodParts(entry),
-  what: `${entry.event}（${countsText(entry, o.facility.kinds, entry.counts)}）`,
+  what: enteredView(entry.event, `（${countsText(entry, o.facility.kinds, entry.counts)}）`),
   price: yen(entry.price),
   state: stateOf(entry) ?? "",
   teamName: "",

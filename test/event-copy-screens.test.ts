@@ -12,7 +12,7 @@ import { event, STAFF } from "./booking.ts";
 import { beforeBatch } from "./d1.ts";
 import { create, enter, EVENTS, filled, idOf, list, make, place } from "./events.ts";
 import { addTenant, isChecked, keeps, press, rows, screen, sentBy, type Tab } from "./flows.ts";
-import { book, FRIDAY, h, names, opened, plain, select, send, TOP } from "./ledger.ts";
+import { book, FRIDAY, h, joined, names, opened, plain, select, send, TOP } from "./ledger.ts";
 import { facts } from "./reserve.ts";
 
 const NEW = `${EVENTS}/new`;
@@ -614,10 +614,15 @@ test("「1 週間分を複製する」を押すと、今週のイベントと休
 
   const page = await tab.get(WEEK);
   assert.deepEqual([page.status, screen(page).heading], [200, "1 週間分を複製する"]);
-  assert.match(page.text, /<strong>2026年12月21日（月）〜12月27日（日）<\/strong> <span class="keep">（今週）<\/span>/);
+  assert.match(
+    page.text,
+    /<strong>2026年12月21日（月）〜<span class="unit">12月27日（日）<\/span><\/strong> <span class="keep">（今週）<\/span>/,
+  );
   assert.match(page.text, /<strong>イベント 2 回・休業 1 回<\/strong><br>中止したイベント 1 回は、複製しません。/);
   const weeks = (html: string) =>
-    [...html.matchAll(/<input type="checkbox" id="to-([\d-]+)"[^>]*>([^<]*)</g)].map((m) => `${m[1]} ${m[2]}`);
+    [...joined(html).matchAll(/<input type="checkbox" id="to-([\d-]+)"[^>]*><span>([^<]*)</g)].map(
+      (m) => `${m[1]} ${m[2]}`,
+    );
   assert.deepEqual(weeks(page.text), [
     "2026-12-28 12月28日（月）〜1月3日（日）",
     "2027-01-04 1月4日（月）〜1月10日（日）",
@@ -633,7 +638,7 @@ test("「1 週間分を複製する」を押すと、今週のイベントと休
   assert.deepEqual(moves(page.text), [`${WEEK}?from=2026-12-14 前の週`, `${WEEK}?from=${NEXT} 次の週`]);
 
   const before = await tab.get(`${WEEK}?from=2026-12-14`);
-  assert.match(before.text, /<strong>2026年12月14日（月）〜12月20日（日）<\/strong><\/p>/);
+  assert.match(before.text, /<strong>2026年12月14日（月）〜<span class="unit">12月20日（日）<\/span><\/strong><\/p>/);
   assert.match(before.text, /この週には、複製できるイベントと休業がありません。/);
   assert.deepEqual(weeks(before.text), []);
   app.db.exec(`UPDATE "event" SET "startAt" = '2026-12-16T10:00:00.000Z', "endAt" = '2026-12-16T12:00:00.000Z' WHERE "name" = 'やめた回';
@@ -689,7 +694,7 @@ test("作る週をいくつか選ぶと、作る回と、入れられない回�
     "作る回 8 回（イベント 3 回・休業 5 回）・入れられない回 4 回",
     "まだ、何も作っていません。",
   ]);
-  assert.deepEqual(names(page.text, /<h[23]>(.*?)<\/h[23]>/g), [
+  assert.deepEqual(names(joined(page.text), /<h[23]>(.*?)<\/h[23]>/g), [
     "入れられない回（4 回）",
     "作る回（8 回）",
     "12月28日（月）〜1月3日（日）",
