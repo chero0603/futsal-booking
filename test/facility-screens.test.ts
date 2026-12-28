@@ -86,6 +86,11 @@ test("公開するまで、設定のどの画面からも、残りの作業の�
     at,
     at.toSorted((a, b) => a - b),
   );
+  // 足りないものがあって、まだ公開できないときも、戻れる
+  app.db.exec(`UPDATE "facility" SET "slug" = NULL`);
+  assert.match((await tab.get(TOP)).text, /公開する前に、次のものを入れてください。/);
+  assert.deepEqual(await all(), Array(8).fill([["btn btn-line setup-link", "/staff/t/t1"]]));
+  app.db.prepare(`UPDATE "facility" SET "slug" = ?`).run(GUIDE.slug);
   await tab.post(`${TOP}/publish`);
   assert.deepEqual(await all(), Array(8).fill([]));
 });
