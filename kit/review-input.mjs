@@ -6,8 +6,8 @@
 //                                                           … 2 回目以降: 前に審査した SHA から手で変えたところ（取り込んだ
 //                                                             だけの既定ブランチの変更は入らない）と、前の回に止めた指摘
 // 2 回目以降は、不合格だった役だけがやり直す。セキュリティは、前の回からの修正が対象のファイルを変えたか、新しく対象に入ったファイルが
-// あれば、合格していてもやり直す。要件は、新しく依存のファイルになったものがあれば、合格していてもやり直す（依存の観点で見るため）。
-// 回数では止めない（理由は docs/dev-process.md の「審査」）
+// あれば、合格していてもやり直す。要件は、新しく依存のファイルになったものか、手で変えた依存のファイルがあれば、合格していてもやり直す
+// （依存の観点で見るため）。回数では止めない（理由は docs/dev-process.md の「審査」）
 // 要件は、本文の Closes の Issue（本文と、リポジトリに書き込める人のコメント。外したコメントは数だけを書く）。Dependabot の PR は、
 // PR の本文。依存のファイル（kit.config.json の dependencyFiles）を変えた PR と Dependabot の PR には、依存の観点（と、
 // docs.dependencyReview に書いた、このリポジトリに固有の観点）も渡す。
@@ -168,12 +168,12 @@ else {
   write(`issue-${issue}.md`, `${body}\n## コメント\n\n${note}${text.join("")}`);
 }
 const configs = reviewConfigs(primary);
-/** 要件の審査役が前に見た後に、新しく依存のファイルになったもの（手で変えていなくても、差分の全体を依存の観点で見る） */
+/** 要件の審査役が前に見た後に、新しく依存のファイルになったものと、手で変えた依存のファイル（差分の全体を依存の観点で見る） */
 const added = since ? dependenciesSince(primary, fulfilled ?? before) : [];
 if (added.length)
   write(
     `pr-${number}-dependencies.md`,
-    `前に要件を審査した後に、新しく依存のファイルになったもの。前の回からの差分に無くても、PR の全体の差分（pr-${number}.diff）を、依存の観点で審査する。\n\n${added.map((file) => `- ${file}\n`).join("")}`,
+    `前に要件を審査した後に、新しく依存のファイルになったか、手で変えた依存のファイル。前の回からの差分に無くても、PR の全体の差分（pr-${number}.diff）を、依存の観点で審査する。\n\n${added.map((file) => `- ${file}\n`).join("")}`,
   );
 if (dependabot || dependencies(primary, configs).length) {
   paths.push(resolve(".agents/skills/pr-merge/dependency-review.md"));
@@ -198,7 +198,7 @@ if (since && sensitive.length) {
 }
 if (fulfilled && added.length)
   console.error(
-    `要件の合格の引き継ぎ: できないので、やり直す（新しく依存のファイルになり、依存の観点で見ていないファイル: ${added.join("、")}）`,
+    `要件の合格の引き継ぎ: できないので、やり直す（新しく依存のファイルになったか、手で変えて、依存の観点で見ていないファイル: ${added.join("、")}）`,
   );
 const fingerprint = diffFingerprint(`origin/${primary}`, head);
 if (!fingerprint) stop("審査する差分の指紋を作れません。");
