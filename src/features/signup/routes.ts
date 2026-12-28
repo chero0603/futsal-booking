@@ -18,6 +18,7 @@ import {
   SIGNUP_REQUIRED,
   type SignUpData,
   type SignUpEntered,
+  receivedSignUp,
   signUpMarkExpiresAt,
 } from "../../domain/signup.ts";
 import { formatJst } from "../../domain/ua.ts";
@@ -151,18 +152,14 @@ async function giveBack(c: C, s: Active) {
 
 /**
  * 会員を作る前に、途中の情報を受け取る。「登録をやめる」や期限切れ、ほかの画面からの完了が先なら受け取れない（先に受け付けた方だけを有効にする）。
- * 確かめている間に、別のタブで直し終わっていれば、直した後の内容にする。直している途中（editing。この送信 sent で直したものを除く）か、確かめた
- * アドレス（email）と違うものになっていれば、戻して、入力の画面で続けてもらう
+ * 受け取った内容で登録できなければ（receivedSignUp）、戻して、入力の画面で続けてもらう
  */
 async function receive(c: C, sent: Active, email: string): Promise<(Active & { username: string }) | Response> {
   const { taken, data } = await c.var.store.signUps.claim(sent.tokenHash, signUpMarkExpiresAt(new Date()));
   if (taken !== "done") return c.redirect(taken === "busy" ? BUSY : "/login?error=signup_expired");
-  const now = data ?? sent.data;
-  const isSent = now.username === sent.data.username && now.draftIcon === sent.data.draftIcon;
-  // この送信で直した分の印（editing）は、会員を作れずに戻すときに残さない
-  const s = { ...sent, data: isSent ? { ...now, editing: undefined } : now };
-  const { username, editing, entered } = s.data;
-  if (username && !editing && (s.data.email ?? entered?.email) === email) return { ...s, username };
+  const received = receivedSignUp(sent.data, data ?? sent.data, email);
+  const s = { ...sent, data: received.data };
+  if (received.username) return { ...s, username: received.username };
   await giveBack(c, s);
   return c.redirect(SIGNUP);
 }

@@ -117,6 +117,19 @@ const CODE_REUSE_MS = 4 * 60_000;
 export const isReusable = ({ sentAt, wrong = 0 }: Pick<SignUpEntered, "sentAt" | "wrong">, now = Date.now()) =>
   now - sentAt <= CODE_REUSE_MS && wrong < CODE_TRIES;
 
+/**
+ * 会員を作る前に受け取った途中の情報 taken から、登録に使う内容を決める。sent は、この送信が読んで直したもの、email は、確かめたアドレス。
+ * 確かめている間に、別のタブで直し終わっていれば、直した後の内容にする。username が null なら、登録せずに data を戻し、入力の画面で続けて
+ * もらう（別のタブで直している途中か、アドレスが、確かめたものと違う）
+ */
+export function receivedSignUp(sent: SignUpData, taken: SignUpData, email: string) {
+  const isSent = taken.username === sent.username && taken.draftIcon === sent.draftIcon;
+  // この送信で直した分の印（editing）は、会員を作れずに戻すときに残さない
+  const data: SignUpData = isSent ? { ...taken, editing: undefined } : taken;
+  const isConfirmed = (data.email ?? data.entered?.email) === email;
+  return { data, username: !data.editing && isConfirmed ? (data.username ?? null) : null };
+}
+
 /** 登録の途中の情報の期限 */
 export const signUpExpiresAt = (now: Date) => new Date(now.getTime() + SIGNUP_TTL_SEC * 1000);
 
