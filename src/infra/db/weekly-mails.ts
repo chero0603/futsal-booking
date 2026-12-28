@@ -60,11 +60,11 @@ export const weeklyMailQueue = (db: D1Database) => ({
       db
         .prepare(
           `UPDATE "weeklyMail" SET "triedAt" = ?2
-           WHERE "doneOn" < ?1 AND "memberId" IN (
+           WHERE "memberId" IN (
              SELECT "id" FROM "tenantMember" WHERE "organizationId" = (
                SELECT t."id" FROM "weeklyMail" w CROSS JOIN "tenantMember" m ON m."id" = w."memberId"
                CROSS JOIN "tenant" t ON t."id" = m."organizationId"
-               WHERE w."doneOn" < ?1 AND (w."triedAt" IS NULL OR w."triedAt" < ?3) AND t."disabledAt" IS NULL
+               WHERE w."doneOn" < ?1 AND (w."triedAt" IS NULL OR w."triedAt" <= ?3) AND t."disabledAt" IS NULL
                ORDER BY w."triedAt", w."memberId" LIMIT 1
              )
            )
@@ -94,7 +94,7 @@ export const weeklyMailQueue = (db: D1Database) => ({
       db
         .prepare(
           `UPDATE "weeklyMail" SET "doneOn" = ?2
-           WHERE "memberId" IN (SELECT "id" FROM "tenantMember" WHERE "organizationId" = ?1) AND "doneOn" < ?2
+           WHERE "memberId" IN (SELECT "id" FROM "tenantMember" WHERE "organizationId" = ?1)
              AND EXISTS (SELECT 1 FROM "tenant" WHERE "id" = ?1 AND "disabledAt" IS NULL)`,
         )
         .bind(tenantId, monday),

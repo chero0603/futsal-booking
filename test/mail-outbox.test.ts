@@ -250,9 +250,27 @@ test("数える途中で落ちたら、1 時間たってから数え直し、1 �
   await assert.rejects(o.cron(7), /D1/);
   o.hook.before = () => {};
   for (const minute of [1, 2, 3, 30, 59]) await o.cron(7, minute);
-  assert.deepEqual(o.receivers(), ["yama"]);
-  for (const minute of [1, 2, 3]) await o.cron(8, minute);
+  assert.deepEqual([o.receivers(), o.waiting()], [["yama"], []]);
+  for (const minute of [0, 1]) await o.cron(8, minute);
   assert.deepEqual([o.receivers(), o.waiting()], [ALL, []]);
+});
+
+test("数えるのは、まだ数えていない施設が先。落ちた施設と、利用を停止した施設は、ほかの施設を待たせない", async () => {
+  const o = await weekly();
+  o.hook.before = (_, batch = []) => {
+    if (batch.length) throw new Error("D1");
+  };
+  await assert.rejects(o.enqueue(o.at(7)), /D1/);
+  o.hook.before = () => {};
+  await o.enqueue(o.at(9));
+  assert.deepEqual(o.waiting(), ["yama"], "落ちた施設も数え直せる時刻だが、後にする");
+  await o.enqueue(o.at(9, 1));
+  assert.deepEqual(o.waiting().sort(), ALL);
+
+  const stopped = await weekly();
+  stopped.db.exec(`UPDATE "tenant" SET "disabledAt" = 'x' WHERE "id" = 't1'`);
+  await stopped.enqueue(stopped.at(7));
+  assert.deepEqual(stopped.waiting(), ["yama"]);
 });
 
 test("数えるのが 1 時間より長くかかり、ほかの処理が先に入れていれば、後からは入れない", async () => {
