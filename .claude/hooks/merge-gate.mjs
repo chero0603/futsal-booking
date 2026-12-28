@@ -112,8 +112,8 @@ function afterOptions(words) {
   return [...starts].filter((i) => i < words.length && !words[i].startsWith("-")).map((i) => words.slice(i));
 }
 /**
- * 単純コマンドが、拒否の規則に当たるか。規則は先頭から照合するので、書いたままのほかに、版（wrangler@4）と、wrangler のサブコマンドの前・npm の
- * run の前後のオプションを除いた形でも当てる（余分に当たっても、断るだけですむ。#245）
+ * 単純コマンドが、拒否の規則に当たるか。規則は先頭から照合するので、書いたままのほかに、版（wrangler@4）と、wrangler の 1 つ目と 2 つ目の
+ * サブコマンドの前・npm の run の前後のオプションを除いた形でも当てる（余分に当たっても、断るだけですむ。#245）
  */
 function isDeniedCommand([first, ...rest]) {
   const cmd = first.replace(/^(wrangler2?|cf)@.*$/, "$1");
@@ -121,10 +121,13 @@ function isDeniedCommand([first, ...rest]) {
     [first, ...rest],
     [cmd, ...rest],
   ];
-  if (cmd === "wrangler") forms.push(...afterOptions(rest).map((left) => [cmd, ...left]));
+  if (cmd === "wrangler")
+    for (const [sub, ...left] of afterOptions(rest))
+      forms.push([cmd, sub, ...left], ...afterOptions(left).map((next) => [cmd, sub, ...next]));
   if (cmd === "npm")
     for (const [run, ...left] of afterOptions(rest))
-      if (/^run(?:-script)?$/.test(run)) forms.push(...afterOptions(left).map((script) => ["npm", "run", ...script]));
+      if (/^(?:run(?:-script)?|rum|urn)$/.test(run))
+        forms.push(...afterOptions(left).map((script) => ["npm", "run", ...script]));
   return [...new Set(forms.map((words) => words.join(" ")))].some((plain) => isDenied(plain));
 }
 
@@ -177,7 +180,12 @@ function check(words, files) {
   }
   if (!words.length) return;
   const cmd = words[0];
-  if (words[1] === "exec" && /^(?:npm|pnpm|yarn)$/.test(cmd)) return check(["exec", ...words.slice(2)], []);
+  // npm の exec（x とも書ける）は、ほかのコマンドを包む。前にオプションがあっても、その先を見る
+  const execs = /^(?:npm|pnpm|yarn)$/.test(cmd)
+    ? afterOptions(words.slice(1)).filter(([sub]) => sub === "exec" || sub === "x")
+    : [];
+  const shellInExec = execs.map(([, ...left]) => check(["exec", ...left], [])).some(Boolean);
+  if (execs.length && words[1] === "exec") return shellInExec;
   if (isShell(cmd)) {
     const flag = words.findIndex((w) => /^-[a-zA-Z]*c/.test(w));
     if (flag >= 0 && words[flag + 1]) {
@@ -225,6 +233,6 @@ function check(words, files) {
       block("main・master への直接 push やフックの迂回はできません。");
   }
   if (isDeniedCommand(words)) block("拒否設定に該当するコマンドです。");
-  return shellInFind || isShell(cmd);
+  return shellInFind || shellInExec || isShell(cmd);
 }
 inspectShell(command, check);

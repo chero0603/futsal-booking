@@ -198,6 +198,14 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     "wrangler --cwd . dev",
     "npx wrangler@latest -e production secret put X",
     "npx wrangler -c wrangler.jsonc d1 delete DB",
+    // サブコマンドの途中のオプション
+    "wrangler d1 -c wrangler.jsonc delete DB",
+    "npx wrangler@latest r2 --env production bucket delete X",
+    // npm の exec の前のオプションと、exec の別の名前
+    "npm -s exec -- wrangler deploy",
+    "npm --prefix . exec wrangler@latest deploy",
+    "npm x -- wrangler deploy",
+    "npm -s exec bash <<< 'wrangler deploy'",
     // npm の run の前後のオプションと、run の別の名前
     "npm run -s deploy",
     "npm run --prefix . deploy",
@@ -206,6 +214,8 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     "npm -s run deploy",
     "npm --prefix . run -s dev -- x",
     "npm run-script deploy",
+    "npm rum deploy",
+    "npm -s urn dev",
     "sudo npm --silent run-script deploy",
   ])
     check("deny", shell(cmd));
@@ -285,6 +295,12 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     "npx wrangler -c wrangler.jsonc types",
     "npx wrangler@latest --version",
     "npx wrangler@latest d1 execute DB --local --command 'delete from x'",
+    "npx wrangler d1 -c wrangler.jsonc execute DB --local",
+    "npx wrangler r2 -c wrangler.jsonc object get bucket/delete --local",
+    "npm exec -- tsc --noEmit",
+    "npm -s exec -- wrangler types",
+    "npm x -- tsc --noEmit",
+    "npm --prefix app exec -- tsc --noEmit",
     "npm install --save-dev wrangler@latest",
     "npm run -s check",
     "npm run --silent format",
