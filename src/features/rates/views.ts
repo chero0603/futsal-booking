@@ -27,13 +27,11 @@ const kindField = (v: Filled, id: string, label: string, hideable: boolean) =>
         ...valueOf(v, `kind-${id}-name`),
         label: "名前",
         hint: `${MAX_NAME}文字まで。例：学生`,
-        maxlength: MAX_NAME,
       }),
       lineField({
         ...valueOf(v, `kind-${id}-note`),
         label: "注意書き",
         hint: `${MAX_NOTE}文字まで。料金表と、予約するときに出ます。例：受付で学生証をお見せください`,
-        maxlength: MAX_NOTE,
       }),
       hideable
         ? checkField({
