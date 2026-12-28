@@ -105,11 +105,30 @@ const nameOf = (word) => word.split("/").at(-1);
 const isRead = (word) =>
   isShell(word) || /^(?:echo|printf|rm|rmdir|git|gh|np[mx]|find|trap|eval|[ef]?grep|rg)$/.test(nameOf(word));
 
+/** npm などの exec（npm では x とも書ける）の位置。無いか、前にオプションとその値のほかの語があれば 0 */
+function execAt(words) {
+  const at = /^(?:npm|pnpm|yarn)$/.test(words[0]) ? words.findIndex((word) => word === "exec" || word === "x") : 0;
+  const isOption = (i) => words[i].startsWith("-");
+  return at > 0 && words.slice(1, at).every((_, i) => isOption(i + 1) || isOption(i)) ? at : 0;
+}
+
 /** 次の語が、テストの名前に当てる文になるオプション（node --test） */
 const TEST_NAME = /^--test-(?:name|skip)-pattern$/;
-/** 値をつないだオプションの読み分けを、何回までするか（並べると、掛け算で増える） */
+/**
+ * 読み分けを、何回までするか（並べると重くなり、時間切れで操作が進む）。値をつないだオプションと、オプションの後の npm の exec の先は、
+ * コマンドの全体で数える。間のオプションも読む規則（agent-policy.mjs）に当てる npm・wrangler・cf は、1 つのコマンドのオプションの数で決める
+ */
 const MAX_READINGS = 100;
 let readings = 0;
+const tooLong = () => block("コマンドが長く、確かめきれません。分けて書いてください。");
+const countReading = () => ++readings > MAX_READINGS && tooLong();
+
+/** 単純コマンドが、拒否の規則に当たるか。空白や改行のある引数（複数行の SQL など）も 1 語と読めるように、それを除いた形でも当てる */
+function isDeniedCommand(words) {
+  const hasOptionRules = /^(?:npm|wrangler2?|cf)(?:@|$)/.test(words[0]);
+  if (hasOptionRules && words.filter((word) => word.startsWith("-")).length > MAX_READINGS) tooLong();
+  return isDenied(words.join(" ")) || isDenied(words.map((word) => word.replace(/\s/g, "_") || "_").join(" "));
+}
 
 function check(words, files) {
   files.forEach(checkPath);
@@ -121,7 +140,7 @@ function check(words, files) {
     }
     words[0] = nameOf(words[0]);
     // 包むコマンド（npx など）は、下で外す前に、自身のオプションも規則に当てる
-    if (isDenied(words.join(" "))) block("拒否設定に該当するコマンドです。");
+    if (isDeniedCommand(words)) block("拒否設定に該当するコマンドです。");
     if (
       !/^(?:if|then|else|elif|while|until|do|!|\{|function|env|command|exec|sudo|time|nice|nohup|npx|timeout|xargs)$/.test(
         words[0],
@@ -136,13 +155,13 @@ function check(words, files) {
     const skipped = words.slice(0, next < 0 ? words.length : next);
     const node = skipped.findIndex((word) => nameOf(word) === "node");
     const isTestName = (i) => node >= 0 && node < i - 1 && TEST_NAME.test(skipped[i - 1]);
-    if (skipped.some((word, i) => !isTestName(i) && isDenied([nameOf(word), ...words.slice(i + 1)].join(" "))))
+    if (skipped.some((word, i) => !isTestName(i) && isDeniedCommand([nameOf(word), ...words.slice(i + 1)])))
       block("拒否設定に該当するコマンドです。");
     if (next < 0) break;
     words.splice(0, next).forEach(checkPath);
     // 値をつないだオプション（--chdir=/srv/git など）が、コマンドに見えた。その先にあるコマンドも見る
     if (words[0].startsWith("-")) {
-      if (++readings > MAX_READINGS) block("コマンドが長く、確かめきれません。分けて書いてください。");
+      countReading();
       const [option, ...rest] = words;
       return [
         [nameOf(option), ...rest],
@@ -154,7 +173,11 @@ function check(words, files) {
   }
   if (!words.length) return;
   const cmd = words[0];
-  if (words[1] === "exec" && /^(?:npm|pnpm|yarn)$/.test(cmd)) return check(["exec", ...words.slice(2)], []);
+  // npm の exec は、ほかのコマンドを包むので、その先を見る
+  const exec = execAt(words);
+  if (exec && words[1] !== "exec") countReading();
+  const shellInExec = exec > 0 && check(["exec", ...words.slice(exec + 1)], []);
+  if (exec && words[1] === "exec") return shellInExec;
   if (isShell(cmd)) {
     const flag = words.findIndex((w) => /^-[a-zA-Z]*c/.test(w));
     if (flag >= 0 && words[flag + 1]) {
@@ -201,7 +224,7 @@ function check(words, files) {
     if (pushed.some((w) => /(?:^|:)(?:refs\/heads\/)?(?:main|master)$/.test(w)))
       block("main・master への直接 push やフックの迂回はできません。");
   }
-  if (isDenied(plain)) block("拒否設定に該当するコマンドです。");
-  return shellInFind || isShell(cmd);
+  if (isDeniedCommand(words)) block("拒否設定に該当するコマンドです。");
+  return shellInFind || shellInExec || isShell(cmd);
 }
 inspectShell(command, check);

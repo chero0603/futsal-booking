@@ -2,12 +2,22 @@
 // Project に入っていない Issue に値を付けるときに Project に入れるか。
 // GitHub に届かないよう、偽の gh（test/kit/kit.ts）で動かす
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { parseKitConfig } from "../../kit/config.ts";
 import { projectIssues, readyIssues } from "../../kit/project.ts";
 import { runWithGh } from "./kit.ts";
 
 const SCRIPT = fileURLToPath(new URL("../../kit/project-status.mjs", import.meta.url));
+
+/** Project の番号（正本は kit.config.json） */
+const NUMBER = (() => {
+  const file = new URL("../../kit.config.json", import.meta.url);
+  const parsed = parseKitConfig(JSON.parse(readFileSync(file, "utf8")));
+  assert.ok("config" in parsed);
+  return parsed.config.project?.number;
+})();
 
 /**
  * 偽の gh の答え。state は Issue 番号ごとの Status・親・Project に入っているか（issues）で、スクリプトが使う呼び出しにだけ
@@ -15,7 +25,7 @@ const SCRIPT = fileURLToPath(new URL("../../kit/project-status.mjs", import.meta
  */
 const ANSWER = `const issueNode = (number, issue) => {
   if (!issue) return null;
-  const item = { id: "item-" + number, project: { id: "project", number: 5 }, Status: { name: issue.status }, Priority: { name: "low" } };
+  const item = { id: "item-" + number, project: { id: "project", number: ${NUMBER} }, Status: { name: issue.status }, Priority: { name: "low" } };
   return {
     title: "題 " + number,
     state: "OPEN",
@@ -48,7 +58,7 @@ const answer = (args, state) => {
       const end = start + 2;
       const items = { pageInfo: { hasNextPage: end < all.length, endCursor: String(end) }, nodes: all.slice(start, end) };
       return JSON.stringify({ data: { repositoryOwner: { projectV2: { items } } } });
-    } else if (/repositoryOwner[\\s\\S]*projectV2\\(number: 5\\)/.test(query))
+    } else if (/repositoryOwner[\\s\\S]*projectV2\\(number: ${NUMBER}\\)/.test(query))
       return JSON.stringify({ data: { repositoryOwner: { projectV2: { fields: { nodes: [
         { id: "status", name: "Status", options: options("status:", ["Backlog", "Todo", "In progress", "In review", "Done"]) },
         { id: "priority", name: "Priority", options: options("priority:", ["critical", "high", "middle", "low"]) },

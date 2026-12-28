@@ -25,7 +25,8 @@ class DecisionRunner {
 
   /**
    * 変異 id を有効にして、対象とテストを読み直し、from 番目から to 番目の前までのテストを順に流す。最初に落ちたものの番号と理由を返し、
-   * 残りは流さない（すべて通れば undefined）。テストは、流さないものも含めて全部を読む（読み込みの失敗を見落とさないため）
+   * 残りは流さない（すべて通れば undefined）。テストは、流さないものも含めて全部を読む（読み込みの失敗を見落とさないため）。
+   * isInit は、対象の初期化が例外を投げて、テストを 1 つも流せなかったか
    */
   async #firstFailure(file, id, from = 0, to = Infinity) {
     // 変異を有効にしてから対象とテストを再評価する。対象は判定だけを持つモジュールに限る。
@@ -49,13 +50,13 @@ class DecisionRunner {
       for (const [index, { suite, item }] of cases.entries()) {
         if (index < from || index >= to) continue;
         const failure = await evaluate([item]);
-        if (failure) return { index, failure: `${suite}: ${failure}` };
+        if (failure) return { index, failure: `${suite}: ${failure}`, isInit: false };
       }
       return undefined;
     } catch (error) {
       // 初期化時に対象の式自体が例外を投げる場合も、同じ変異による再現を要求する。テストの読み込みの失敗は、検出と数えない。
       if (error instanceof Error && error.stack?.includes(target + query))
-        return { index: from, failure: `初期化: ${error.message}` };
+        return { index: from, failure: `初期化: ${error.message}`, isInit: true };
       throw error;
     } finally {
       hooks.deregister();
@@ -88,6 +89,8 @@ class DecisionRunner {
         if (again?.failure === found.failure)
           return { status: "killed", killedBy: [file], failureMessage: found.failure, nrOfTests: 1 };
         unstable.push(found);
+        // 初期化が 2 回続けて違う理由で落ちれば、テストを 1 つも流せない。続けると、毎回違う文の例外で終わらなくなる（#245）
+        if (found.isInit && again?.isInit) break;
       }
       return unstable.length
         ? { status: "error", errorMessage: `再現しない失敗: ${unstable.map((f) => f.failure).join(", ")}` }

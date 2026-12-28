@@ -40,11 +40,16 @@ export const { default: worker } = await import("../src/index.ts");
 /** startApp の BASE_URL */
 export const ORIGIN = "http://localhost:8787";
 
-/** text に出ている personal（連絡先と確認コード、スマホの番号）。アドレスの形（taro%40example.jp）にしたものも探す */
+/**
+ * text に出ている personal（連絡先と確認コード、スマホの番号）。アドレスの形（taro%40example.jp）にしたものも探す。確認コードは、
+ * JSON の改行などのすぐ後のものと、重ねてアドレスの形にしたものも探す（digitsIn）
+ */
 function shownIn(text: string, personal: string[]) {
   const all = text.replace(/(?:%[\da-f]{2})+/gi, (code) => decodeURIComponent(code)).toLowerCase();
+  const digits = digitsIn(text);
   // コードは、乱数の一部と取り違えないように、語の境目で探す
-  return personal.filter((v) => (/^\d{6}$/.test(v) ? new RegExp(`\\b${v}\\b`).test(all) : all.includes(v)));
+  const hasCode = (code: string) => digits.has(code) || new RegExp(`\\b${code}\\b`).test(all);
+  return personal.filter((v) => (/^\d{6}$/.test(v) ? hasCode(v) : all.includes(v)));
 }
 
 /**
@@ -71,12 +76,12 @@ export function assertSafe({ headers }: Response, secure: boolean, personal: str
 }
 
 /**
- * 本文 body に出ている、6 桁以上の数字。JSON の改行など（\n604800）と、アドレスの形（%2F604800。重ねて変えた %252F604800 も）は、
+ * source に出ている、6 桁以上の数字。JSON の改行など（\n604800）と、アドレスの形（%2F604800。重ねて変えた %252F604800 も）は、
  * 空白にして探す（名前などの自由な文に「100%ab」のような並びが入ると、元の文字に戻せないため）
  */
-function digitsIn(body: string) {
+function digitsIn(source: string) {
   const digits = new Set<string>();
-  let text = body.replace(/\\(?:[bfnrt]|u[\da-f]{4})/gi, " ");
+  let text = source.replace(/\\(?:[bfnrt]|u[\da-f]{4})/gi, " ");
   for (let before = ""; text !== before; text = text.replaceAll("%25", "%")) {
     for (const [run] of text.replace(/%[\da-f]{2}/gi, " ").matchAll(/\b\d{6,}\b/g)) digits.add(run);
     before = text;
