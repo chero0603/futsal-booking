@@ -156,14 +156,13 @@ export const teamHint = (isShown: boolean) => `お客さんのスケジュール
 const teamField = (v: Filled & { teamHint: string }) =>
   lineField({ ...lineOf(v, "teamName"), ...TEAM_NAME, hint: v.teamHint });
 const memoField = (v: Filled) =>
-  areaField({ ...valueOf(v, "memo"), label: "メモ", hint: "スタッフだけに見えます。", maxlength: MAX_MEMO });
+  areaField({ ...valueOf(v, "memo"), label: "メモ", hint: `スタッフだけに見えます。${MAX_MEMO}文字まで。` });
 
 const noteField = (v: Filled) =>
   lineField({
     ...lineOf(v, "note"),
     label: "理由",
-    hint: "台帳だけに出ます。お客さんには出ません。",
-    maxlength: MAX_NOTE,
+    hint: `台帳だけに出ます。お客さんには出ません。${MAX_NOTE}文字まで。`,
   });
 
 /** 毎週くり返すときの、それぞれの日。refused は、入れられない理由 */
