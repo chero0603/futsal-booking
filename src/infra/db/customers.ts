@@ -23,6 +23,8 @@ import { all, changes, count, flag, one } from "./rows.ts";
 export type Booker = { userId: string | null; email: string | null };
 /** 予約で聞く、お客さんの名前と連絡先。userId は、本人がネットで予約したときだけ渡す（Booker と同じ） */
 export type Customer = { name: string; phone: string; email: string | null; userId?: string | null };
+/** スタッフが聞いた、お客さんの名前と連絡先。会員の番号は、渡せない（渡すと、本人がネットで予約したものになる。customerKey） */
+type Told = Omit<Customer, "userId"> & { userId?: never };
 
 /**
  * 本人の、お客さんの行の ID（IN の右に置く）。会員と結んでいない行は、アドレスで見分ける。?1 に会員の番号、?2 にアドレスを渡す。
@@ -223,6 +225,13 @@ const pastTeams = (db: D1Database, tenantId: string, { phone, email }: Customer)
     z.object({ customerId: z.string(), name: z.string(), teamName: z.string(), showName: flag }),
   );
 
+/** v の人の予約が入る行（SAME_CUSTOMER）。まだ無ければ null */
+const matched = (db: D1Database, tenantId: string, v: Customer) =>
+  one(
+    db.prepare(`SELECT * FROM "customer" WHERE "id" = ${SAME_CUSTOMER}`).bind(...customerKey(tenantId, v)),
+    customerRow,
+  );
+
 type Keys = ReturnType<typeof searchKeys>;
 
 export const customerStore = (db: D1Database) => ({
@@ -248,12 +257,11 @@ export const customerStore = (db: D1Database) => ({
   hidesTeam: async (tenantId: string, v: Customer & { teamName: string }) =>
     hidesTeam(await pastTeams(db, tenantId, v), v),
 
-  /** v の人が予約すると、その予約が入る行（saveCustomer と同じ決まり）。まだ無ければ null */
-  match: (tenantId: string, v: Customer) =>
-    one(
-      db.prepare(`SELECT * FROM "customer" WHERE "id" = ${SAME_CUSTOMER}`).bind(...customerKey(tenantId, v)),
-      customerRow,
-    ),
+  /** スタッフが v の人の予約を入れると、その予約が入る行（saveCustomer と同じ決まり）。まだ無ければ null */
+  match: (tenantId: string, v: Told) => matched(db, tenantId, v),
+
+  /** 本人（who）がネットで予約すると、その予約が入る行。まだ無ければ null。ネットで名乗る名前と電話番号は、本人の見分けに使わない */
+  own: (tenantId: string, who: Booker) => matched(db, tenantId, { ...who, name: "", phone: "" }),
 
   /** v の人が、もう登録されていれば、その行 */
   registered: (tenantId: string, v: CustomerContent) =>

@@ -5,6 +5,11 @@ import { KANA, normalizeKana } from "./kana.ts";
 
 /** 名前と理由の欄の、長さの上限 */
 export const MAX_LENGTH = 30;
+/**
+ * ユーザーネーム・施設名・理由の、UTF-16 の長さの上限。まとまりを 1 文字と数えるだけでは、1 文字に記号を重ねて、いくらでも長くできる。つないで
+ * 作る絵文字は、いちばん長くても 19（肌の色を付けた 4 人の家族）なので、30 個まで入る
+ */
+const MAX_UNITS = MAX_LENGTH * 20;
 const TOO_LONG = `は${MAX_LENGTH}文字以内で入力してください。`;
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
@@ -18,6 +23,7 @@ const hasVisibleCharacter = (s: string) =>
 function usernameProblem(s: string) {
   if (s.search(forbidden) !== -1) return "に「<」「>」や制御文字、文字の向きを変える文字は使えません。";
   if (!hasVisibleCharacter(s)) return "に見える文字を入力してください。";
+  if (s.length > MAX_UNITS) return TOO_LONG;
   let count = 0;
   for (const _ of graphemes.segment(s)) {
     if (++count > MAX_LENGTH) return TOO_LONG;
@@ -30,7 +36,7 @@ export function lineUsername(value: unknown) {
   let result = "";
   let count = 0;
   for (const part of graphemes.segment(s)) {
-    if (++count > MAX_LENGTH) break;
+    if (++count > MAX_LENGTH || result.length + part.segment.length > MAX_UNITS) break;
     result += part.segment;
   }
   return hasVisibleCharacter(result) ? normalizeUsername(result) : undefined;

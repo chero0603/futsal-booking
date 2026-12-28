@@ -67,8 +67,7 @@ export const guestOf = ({ userId, email }: Visitor, path: string) =>
 
 /** 本人が、この施設のメンバー（期限が切れた人も）なら、施設に登録してある名前・電話番号・期限。メンバーでなければ null */
 export async function memberOf(c: C, { tenantId }: Pick<Facility, "tenantId">, { userId, email }: Visitor) {
-  // ネットで名乗る名前と電話番号は、本人の見分けに使わない（src/infra/db/customers.ts の SAME_CUSTOMER）
-  const found = await c.var.store.customers.match(tenantId, { userId, email, name: "", phone: "" });
+  const found = await c.var.store.customers.own(tenantId, { userId, email });
   return found?.memberUntil ? { name: found.name, phone: found.phone, memberUntil: found.memberUntil } : null;
 }
 

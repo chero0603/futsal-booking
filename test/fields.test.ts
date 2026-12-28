@@ -87,6 +87,23 @@ test("ユーザーネームは空白を整え、絵文字のまとまりを1文�
     assert.ok(fieldError("username", "名前", value), value);
 });
 
+test("ユーザーネーム・施設名・理由は、1 文字に記号を重ねた文が長すぎれば断る。つないで作る絵文字と、記号を重ねる言葉は、30 文字まで入る", () => {
+  // つないで作る絵文字は、肌の色を付けた 4 人の家族（UTF-16 で 19）が、いちばん長い
+  for (const value of ["👨🏻‍👩🏼‍👧🏽‍👦🏾", "🧑🏻‍❤️‍💋‍🧑🏼", "🏴󠁧󠁢󠁥󠁮󠁧󠁿", "か\u3099", "ก็", "क्षि"])
+    assert.equal(fieldError("username", "名前", value.repeat(30)), null, value);
+  // 1 文字あたり 20、30 文字で 600 まで
+  assert.equal(fieldError("username", "名前", `あ${"\u0301".repeat(599)}`), null);
+  assert.equal(fieldError("username", "名前", `あ${"\u0301".repeat(600)}`), "名前は30文字以内で入力してください。");
+});
+
+test("LINEの名前は、記号を重ねた文字で長くなりすぎる前で切る。はじめの 1 文字が長すぎれば、使わない", () => {
+  const piled = `い${"\u0301".repeat(599)}`;
+  assert.equal(lineUsername(piled), piled);
+  assert.equal(lineUsername(`あ${piled}う`), "あ");
+  assert.equal(lineUsername(`${piled}\u0301`), undefined);
+  assert.equal(lineUsername("👨🏻‍👩🏼‍👧🏽‍👦🏾".repeat(31)), "👨🏻‍👩🏼‍👧🏽‍👦🏾".repeat(30));
+});
+
 test("LINEの名前から禁止文字を除いて絵文字の途中で切らない", () => {
   const end = "👩‍👩‍👧‍👦";
   const prefix = "猫".repeat(29);
