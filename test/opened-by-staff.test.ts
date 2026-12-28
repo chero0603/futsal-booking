@@ -341,10 +341,13 @@ const UNCHECKED: [reason: string, routes: string[]][] = [
       "events/:eventId/entries/:entryId/cancel",
       "events/:eventId/entries/:entryId/visit",
       "events/:eventId/entries/new",
+      "events/week",
+      "events/week/:runId",
       "import/bookings",
       "import/closures",
       "import/customers",
       "import/runs/:runId",
+      "stats/:kind{courts|events|cancels|away}/:from/:to",
     ]),
   ],
   [

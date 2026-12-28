@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { codeText } from "../src/domain/booking.ts";
-import { timeOf } from "../src/domain/jst.ts";
+import { addDays, timeOf } from "../src/domain/jst.ts";
 import { entryStore } from "../src/infra/db/entries.ts";
 import { waitStore } from "../src/infra/db/waits.ts";
 import type { App } from "./app.ts";
@@ -81,12 +81,16 @@ const CLOSED = [
   "GET /staff/t/:id/events/ended",
   "GET /staff/t/:id/events/new",
   "GET /staff/t/:id/events/recent",
+  "GET /staff/t/:id/events/week",
+  "GET /staff/t/:id/events/week/:runId",
   "POST /staff/t/:id/events/:eventId/cancel",
   "POST /staff/t/:id/events/:eventId/edit",
   "POST /staff/t/:id/events/:eventId/entries/:entryId/cancel",
   "POST /staff/t/:id/events/:eventId/entries/:entryId/visit",
   "POST /staff/t/:id/events/:eventId/entries/new",
   "POST /staff/t/:id/events/new",
+  "POST /staff/t/:id/events/week",
+  "POST /staff/t/:id/events/week/:runId",
   "GET /staff/t/:id/import/bookings",
   "GET /staff/t/:id/import/closures",
   "GET /staff/t/:id/import/confirmed",
@@ -128,6 +132,8 @@ const CLOSED = [
   "POST /staff/t/:id/settings/staff/members/:memberId/renew",
   "POST /staff/t/:id/settings/unpublish",
   "GET /staff/t/:id/stats",
+  "GET /staff/t/:id/stats/:kind{courts|events|cancels|away}/:from/:to",
+  "POST /staff/t/:id/stats/:kind{courts|events|cancels|away}/:from/:to",
 ];
 
 /** 外部スタッフの画面の HTML に、1 つも出てはいけないもの（名前・電話番号・メールアドレス・表に出さないチーム名・自由に書いた文・お客さんのメモと注意） */
@@ -200,6 +206,8 @@ function pathOf(app: App, { paths }: Pick<Filled, "paths">, route: string) {
     memberId: "s3-t1",
     runId: crypto.randomUUID(),
     only: "all",
+    from: addDays(FRIDAY, -14),
+    to: addDays(FRIDAY, -8),
     invitationId: String(rows(app, "tenantInvitation", "id")[0]?.[0]),
   };
   const [method = "", pattern = ""] = route.split(" ");
@@ -423,7 +431,7 @@ test("イベントは、一覧と内容を見られるが、作る・直す・�
   const list = (await external.get(EVENTS)).text;
   assert.deepEqual(names(list, /<li>\s*<strong[^>]*>.*?<a href="([^"]*)">/gs), [paths.event, hidden]);
   assert.match(list, /<a href="\/staff\/t\/t1\/schedule">台帳<\/a>のその日の表から開けます/);
-  assert.doesNotMatch(list, /\/events\/(recent|ended)|複製する|終わったイベントを見る/);
+  assert.doesNotMatch(list, /\/events\/(recent|week|ended)|複製する|終わったイベントを見る/);
   const page = await external.get(paths.event);
   assert.equal(screen(page).heading, "エンジョイ個サル");
   assert.match(plain(page.text), /申し込み 2 \/ 15人/);
@@ -436,6 +444,7 @@ test("イベントは、一覧と内容を見られるが、作る・直す・�
   assert.equal((await external.get(`${EVENTS}/none`)).status, 404);
   assert.deepEqual(screen(await tab.get(EVENTS)).links, [
     `${EVENTS}/recent イベントを作る`,
+    `${EVENTS}/week 1 週間分を複製する`,
     `${EVENTS}/ended 終わったイベントを見る`,
     `${paths.event}/copy 複製する`,
     `${hidden}/copy 複製する`,

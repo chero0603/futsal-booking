@@ -1,13 +1,13 @@
 // 他社から移すお客さんの名簿と、先の予約と休業の表の読み方（docs/booking-staff.md「取り込み」）。表の行の分け方は、画面のスクリプト
 // （src/client/import-rules.client.js）も同じ。両者が同じ結果になることは test/import.test.ts が確かめる
-import { type CourtRate, DAY_END, dayType, MAX_TOTAL, quote } from "./court-rate.ts";
+import { type CourtRate, DAY_END, MAX_TOTAL, quote } from "./court-rate.ts";
 import { plainCell } from "./csv.ts";
 import { bareName, type CustomerContent, customersCsv } from "./customer.ts";
 import { duration } from "./facility.ts";
 import { normalizeField } from "./fields.ts";
 import { addDays, daysBetween, timeOf } from "./jst.ts";
-import { canEnter, LEDGER_DAYS } from "./ledger.ts";
-import { lentHours, longDate } from "./schedule.ts";
+import { canEnter, LEDGER_DAYS, lentChecker } from "./ledger.ts";
+import { longDate } from "./schedule.ts";
 
 /** 取り込めるもの（"importRun" の "kind"）。お客さんの名簿・予約・休業 */
 export const IMPORT_KINDS = ["customers", "bookings", "closures"] as const;
@@ -19,8 +19,20 @@ export type ImportKind = (typeof IMPORT_KINDS)[number];
  */
 export const MAX_PARTS: Record<ImportKind, number> = { customers: 100, bookings: 50, closures: 50 };
 
-/** 1 行目（空の行は除く）に、引用符で囲んでいないタブがあれば、表計算ソフトから貼り付けたもの。無ければ CSV */
-const isTabbed = (text: string) => /^\n*(?:"[^"]*"|[^"\n]|"(?=\t))*?\t/.test(text);
+/** 引用符で囲んだ値。タブとカンマの、どちらで分ける表か、まだ分からないとき。閉じていない「"」の後が長くても、読み切れる形にする */
+const QUOTED = /(?<![^,\t\n])"[^"]*(?:""[^"]*)*"(?=[,\t\n])/g;
+/** 1 行目（空の行は除く）に、タブがあるか */
+const TAB_FIRST = /^\n*[^\n]*\t/;
+/**
+ * 1 行目に、引用符で囲んでいないタブがあれば、表計算ソフトから貼り付けたもの。無ければ CSV。1 行目の全体を囲んだ値にタブがあれば、題名だけ
+ * の行のある CSV か、離れた 2 つの「"」のある貼り付けた表なので、囲んだ値の外で決める（タブが無く、カンマがあれば CSV）
+ */
+function isTabbed(text: string) {
+  // 囲んだ値は、中のタブと改行を見ないように、始まりの「"」だけにする
+  const bare = text.replace(QUOTED, (value) => value.charAt(0));
+  if (TAB_FIRST.test(bare)) return true;
+  return /^\n*"\n/.test(bare) && TAB_FIRST.test(text) && (bare.includes("\t") || !bare.includes(","));
+}
 /**
  * 行と値の分け方。引用符で囲んだ値の中の改行では、行を分けない。閉じていない引用符は、ただの文字とする。貼り付けたものは、値に「"」が
  * 1 つだけ入っていてもそのまま出てくる（「同上」の意味など）。離れた行の「"」までを 1 つの値と読むと、間の人が消えるので、囲みの中に
@@ -39,32 +51,49 @@ const COMMAS = {
 
 const LINES = /(?<=\n)/;
 const widthOf = (row: string) => row.split("\t").length;
-/** 表の行（改行も付いたまま） */
-function recordsOf(text: string, { mark, records }: typeof TABBED) {
-  const all = [...text.matchAll(records)].map(([record]) => record);
+/** つなげて読んだ行を、列の数（width）を超えない所で分ける。値の中の改行が多くても遅くならないように、タブの数を足していく */
+function split(record: string, width: number) {
+  const rows: string[] = [];
+  let [from, at, tabs] = [0, 0, 0];
+  for (const line of record.split(LINES)) {
+    const more = widthOf(line) - 1;
+    if (at > from && tabs + more >= width) {
+      rows.push(record.slice(from, at));
+      [from, tabs] = [at, 0];
+    }
+    at += line.length;
+    tabs += more;
+  }
+  return [...rows, record.slice(from)];
+}
+/** 表の行（改行も付いたまま）。sent は、送られた列の数（無ければ 0） */
+function recordsOf(text: string, { mark, records }: typeof TABBED, sent: number) {
+  const all = Array.from(text.matchAll(records), ([record]) => record);
   if (mark === ",") return all;
   // 貼り付けた表は、どの行も列の数が同じ。それより多い行は、行の終わりの「"」と次の行の始まりの「"」を囲みと読んで、2 人をつなげて
-  // いるので、列の数を超えない所で分け直す。列の数は、途中に改行の無い行で数える（無ければ、分けない）
-  const width = all.reduce((max, record) => (/^.*\t.*\n$/.test(record) ? Math.max(max, widthOf(record)) : max), 0);
-  if (!width) return all;
-  return all.flatMap((record) =>
-    record.split(LINES).reduce<string[]>((rows, line) => {
-      const joined = (rows.at(-1) ?? "") + line;
-      return widthOf(joined) > width ? [...rows, line] : [...rows.slice(0, -1), joined];
-    }, []),
-  );
+  // いるので、分け直す。列の数は、途中に改行の無い行で数える（無ければ、分けない）
+  const width =
+    sent || all.reduce((max, record) => (/^.*\t.*\n$/.test(record) ? Math.max(max, widthOf(record)) : max), 0);
+  return width > 1 ? all.flatMap((record) => split(record, width)) : all;
 }
 
-/** 貼り付けたもの（タブ区切り）か、CSV（カンマ区切り）を、行と値に分ける。書き出した CSV（csv.ts）の値は、元に戻す */
-export function readTable(sent: string) {
+/**
+ * 貼り付けたもの（タブ区切り）か、CSV（カンマ区切り）を、行と値に分ける。書き出した CSV（csv.ts）の値は、元に戻す。width は、画面の
+ * スクリプトが表の全体から決めた、列の数（CSV なら 0、貼り付けた表で数えられなければ 1）。表の一部だけでは、どちらの表かも、列の数も、
+ * 分からないことがあるため。無ければ、sent だけで決める
+ */
+export function readTable(sent: string, width?: number) {
   const text = `${sent.replace(/\r\n?/g, "\n")}\n`;
-  const rules = isTabbed(text) ? TABBED : COMMAS;
-  return recordsOf(text, rules).map((record) =>
+  const rules = (width ?? Number(isTabbed(text))) ? TABBED : COMMAS;
+  return recordsOf(text, rules, width ?? 0).map((record) =>
     [...(rules.mark + record.slice(0, -1)).matchAll(rules.cells)].map(([, quoted, plain]) =>
       plainCell(String(quoted?.replaceAll('""', '"') ?? plain)).trim(),
     ),
   );
 }
+
+/** 読んだ行（readTable）に、中身があるか。空の値と、カンマと引用符だけの値しか無ければ、空の行とする（画面のスクリプトの isFilled と同じ） */
+export const isFilled = (cells: string[]) => cells.some((value) => /[^\s,"]/.test(value));
 
 /** ひな形（/assets/customers.csv）。見出しだけ */
 export const CUSTOMERS_CSV = customersCsv([]);
@@ -474,21 +503,10 @@ const NOT_LENT = "この時間は、もともと貸していません。時刻�
 type Court = { id: string; parts: string[] | null; rates: CourtRate[] };
 /**
  * 休業を入れられないわけを返す関数を作る。targets は休むコートで、どれか 1 つでも、使う面をすべて使うコートを、その時間に貸していれば
- * よい（docs/booking-staff.md「休業」）。1 日の休業は、いつでもよい。貸している時間は、コートと日の区分ごとに 1 回だけ数える
+ * よい（docs/booking-staff.md「休業」）。1 日の休業は、いつでもよい
  */
 export function closureChecker(courts: Court[], limits: Limits) {
-  const lent = new Map<string, { start: number; end: number }[]>();
-  const hoursOf = ({ id, rates }: Court, date: string) => {
-    const key = `${id} ${dayType(date)}`;
-    const hours = lent.get(key) ?? lentHours(rates, date);
-    lent.set(key, hours);
-    return hours;
-  };
-  const partsOf = ({ id, parts }: Court) => parts ?? [id];
-  const isLent = (target: Court, { date, start, end }: Span) =>
-    courts
-      .filter((court) => partsOf(target).every((id) => partsOf(court).includes(id)))
-      .some((court) => hoursOf(court, date).some((hours) => hours.start <= start && end <= hours.end));
+  const isLent = lentChecker(courts);
   return (targets: Court[], span: Span) => {
     const isDay = span.start === 0 && span.end === DAY_END;
     const isOpen = isDay || targets.some((target) => isLent(target, span));

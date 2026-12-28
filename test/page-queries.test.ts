@@ -18,6 +18,8 @@ import { putCustomer } from "./twins.ts";
 const ROOM = 5;
 /** 画面のスクリプトが直接呼ぶ、認証の API */
 const PASSKEY = "api/auth/passkey/generate-authenticate-options";
+/** 「数字」の内訳で選ぶ期間 */
+const DAYS = "2026-12-14/2026-12-20";
 
 /** path を開いて、応答の後の処理も含めて、流れた文 */
 async function queriesOf(app: App, tab: Tab, path: string) {
@@ -59,9 +61,17 @@ test("画面を開いても、認証の API を呼んでも、表の形を確か
         [`${customer}/edit`]: 6,
         [`${customer}/note`]: 6,
         [`${TOP}/stats`]: 9,
+        [`${TOP}/stats/courts/${DAYS}`]: 8,
+        [`${TOP}/stats/events/${DAYS}`]: 6,
+        [`${TOP}/stats/cancels/${DAYS}`]: 6,
+        [`${TOP}/stats/away/${DAYS}`]: 6,
       },
     ],
-    ["スタッフのイベント", staff, { [EVENTS]: 6, [`${EVENTS}/recent`]: 6, [`${EVENTS}/ended`]: 6 }],
+    [
+      "スタッフのイベント",
+      staff,
+      { [EVENTS]: 6, [`${EVENTS}/recent`]: 6, [`${EVENTS}/ended`]: 6, [`${EVENTS}/week`]: 9 },
+    ],
     ["サービス管理者", admin, { "/admin": 2, "/admin/tenants": 3 }],
     ["認証の API", guest, { [`/${PASSKEY}`]: 3, [`/staff/${PASSKEY}`]: 3, [`/admin/${PASSKEY}`]: 3 }],
   ] as const)

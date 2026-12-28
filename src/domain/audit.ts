@@ -48,6 +48,7 @@ const TARGET_TYPES = {
   entry: { label: "イベントの申し込み", path: "/events/" },
   customer: { label: "お客さん", path: "/customers/" },
   import: { label: "取り込み", path: "/import/runs/" },
+  weekCopy: { label: "1 週間分の複製", path: "/events/week/" },
 } as const satisfies Record<string, { label: string; path: string | null }>;
 export type TargetType = keyof typeof TARGET_TYPES;
 export const isTargetType = (type: string): type is TargetType => Object.hasOwn(TARGET_TYPES, type);
@@ -80,6 +81,8 @@ export const AUDIT_ACTIONS = {
   "event.create": { label: "イベントを作成", target: "event" },
   "event.change": { label: "イベントを変更", target: "event" },
   "event.cancel": { label: "イベントを中止", target: "event" },
+  "week.copy": { label: "1 週間分を複製", target: "weekCopy" },
+  "week.cancel_copy": { label: "1 週間分の複製を取り消し", target: "weekCopy" },
   "event.wait": { label: "キャンセル待ちに登録", target: "event" },
   "event.stop_waiting": { label: "キャンセル待ちをやめる", target: "event" },
   "entry.create": { label: "イベントに申し込む", target: "entry" },
@@ -92,6 +95,7 @@ export const AUDIT_ACTIONS = {
   "customer.merge": { label: "お客さんを 1 人にまとめる", target: "customer" },
   "customer.add_phone": { label: "施設に電話番号を登録", target: "customer" },
   "customer.export": { label: "お客さんを CSV に書き出す", target: "tenant" },
+  "stats.export": { label: "数字の内訳を CSV に書き出す", target: "tenant" },
   "customer.import": { label: "お客さんの名簿を取り込む", target: "import" },
   "customer.cancel_import": { label: "名簿の取り込みを取り消し", target: "import" },
   "booking.import": { label: "予約を取り込む", target: "import" },

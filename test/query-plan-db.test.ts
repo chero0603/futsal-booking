@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type CustomerFilter, narrowedBy } from "../src/domain/customer.ts";
+import { awayDays } from "../src/domain/stats-details.ts";
 import { recordCourtDays } from "../src/infra/db/court-days.ts";
 import { mergedBy, type Twin } from "../src/domain/customer-merge.ts";
 import { booking, facilityDb, h, log, noMail, span, STAFF } from "./booking.ts";
@@ -180,6 +181,58 @@ test("数字は、期間の営業時間・枠・予約・イベントだけを�
   assert.deepEqual(others, []);
 });
 
+test("数字の内訳も、期間の営業時間・枠・予約・イベントだけを引く。足が遠のいた人は、150 日分だけを引く。施設の全部は読まない", async () => {
+  const { statsDetails, planOf } = await opened();
+  const spans = {
+    now: { first: "2026-01-01", last: "2026-12-31" },
+    before: { first: "2025-01-01", last: "2025-12-31" },
+  };
+  const paging = { page: 1, limit: 50 };
+  /** 施設と、時刻の始まりと終わりで引く */
+  const inSpan = "(tenantId=? AND startAt>? AND startAt<?)";
+  const entries = "v USING INDEX eventEntry_event (tenantId=? AND eventId=?)";
+  const byId = (table: string, name: string) => `${name} USING INDEX sqlite_autoindex_${table}_1 (id=?)`;
+  const [bookings, events] = [`b USING INDEX booking_start ${inSpan}`, `e USING INDEX event_start ${inSpan}`];
+  const ofAway = [`booking USING INDEX booking_start ${inSpan}`, events, entries, byId("customer", "p")];
+  const days = "courtDayRun USING COVERING INDEX sqlite_autoindex_courtDayRun_1";
+  for (const [name, read, searched] of [
+    [
+      "コート別",
+      () => statsDetails.courts("t1", spans),
+      [
+        "d USING INDEX sqlite_autoindex_courtDay_1 (tenantId=? AND date>? AND date<?)",
+        byId("court", "c"),
+        "o USING AUTOMATIC COVERING INDEX (shape=?)",
+        "u USING INDEX courtUse_court (courtId=? AND startAt>? AND startAt<?)",
+        bookings,
+        events,
+        entries,
+        days,
+        days,
+      ],
+    ],
+    [
+      "イベント別",
+      () => statsDetails.events("t1", spans, { of: "x", ...paging }),
+      [events, byId("event", "event"), `${entries} LEFT-JOIN`],
+    ],
+    ["取り消し", () => statsDetails.cancels("t1", spans.now), [bookings, byId("importRun", "i"), events, entries]],
+    ["足が遠のいた人", () => statsDetails.away("t1", awayDays("2026-12-23"), paging), ofAway],
+  ] as const) {
+    const plan = await planOf(read);
+    assert.deepEqual(
+      plan.flatMap((step) => (step.startsWith("SEARCH ") ? [step.slice(7)] : [])),
+      searched,
+      name,
+    );
+    // 端から端まで読むのは、期間・控えの形・途中の結果だけ
+    const parts =
+      /^SCAN (\(subquery-\d+\)|CONSTANT ROW|json_each|s|w|g|o|day|opened|lent|part|h|held|alike|sums|away)( |$)/;
+    const others = plan.filter((step) => step.startsWith("SCAN") && !parts.test(step));
+    assert.deepEqual(others, [], name);
+  }
+});
+
 test("名簿を取り込んだ回を見て、取り消すときは、ほかの回と、ほかの施設の人を読まない", async () => {
   const { imports, check } = await opened();
   const reads = {
@@ -219,6 +272,32 @@ test("予約と休業を取り込み、回を取り消すときは、ほかの�
   };
   for (const [name, read] of Object.entries({ ...reads, ...uses }))
     if (name !== "list") await check(name, read, ["u|courtUse", "startAt|id|bookingId"], "[<=>]");
+});
+
+test("1 週間分の複製と取り消しは、もとの週と、送られた回と、その回で入れたものだけを読む。ほかの回と、ほかの施設は読まない", async () => {
+  const { weekCopies, check } = await opened();
+  const [from, to] = [new Date("2026-12-20T15:00:00Z"), new Date("2026-12-27T15:00:00Z")];
+  const [run, slot] = ["r1", span(h(19), h(21))];
+  const row = { n: "0", id: "e1", from: "e0", courtIds: ["A", "B"], note: "", ...slot };
+  const rows = [
+    { ...row, kind: "event" as const },
+    { ...row, n: "1", kind: "closure" as const },
+  ];
+  const ofRun = {
+    look: () => weekCopies.look("t1", run, rows),
+    add: () => weekCopies.add("t1", run, rows, STAFF),
+    find: () => weekCopies.find("t1", run),
+    cancel: () => weekCopies.cancel("t1", run, STAFF),
+  };
+  for (const [name, read] of Object.entries(ofRun)) await check(name, read, ["e|i|event|importRun", "importId|id"]);
+  for (const name of ["find", "cancel"] as const) await check(name, ofRun[name], ["n|w", "eventId"]);
+  // ふさがりは、面と日時か、ID の範囲か、イベントで引く
+  const list = () => weekCopies.list("t1");
+  for (const [name, read] of Object.entries({ ...ofRun, list }))
+    await check(name, read, ["u|courtUse", "startAt|id|eventId"], "[<=>]");
+  await check("list", list, ["e|i", "importId|tenantId"]);
+  const source = () => weekCopies.source("t1", from, to);
+  await check("source", source, ["u|event|booking", "startAt"], ">");
 });
 
 test("毎晩の、営業時間の控えは、コートと日が増えても、流す文も、受け取る行も、渡す値も増えない。料金は、コートで引く", async () => {

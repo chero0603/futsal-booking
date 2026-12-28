@@ -21,6 +21,7 @@ import { shareStore } from "./db/shares.ts";
 import { accountStore, lineStore, passkeyStore, sessionStore } from "./db/credentials.ts";
 import { signUpStore } from "./db/signups.ts";
 import { statsStore } from "./db/stats.ts";
+import { statsDetailStore } from "./db/stats-details.ts";
 import { openedTurnStore } from "./db/opened-turns.ts";
 import { ownBookingStore } from "./db/own-bookings.ts";
 import { pushDeviceStore } from "./db/push-devices.ts";
@@ -29,6 +30,7 @@ import { throttleStore } from "./db/throttle.ts";
 import { userStore } from "./db/users.ts";
 import { visitStore } from "./db/visits.ts";
 import { waitStore } from "./db/waits.ts";
+import { weekCopyStore } from "./db/week-copies.ts";
 
 export const createStore = (db: D1Database) => ({
   users: userStore(db),
@@ -60,10 +62,12 @@ export const createStore = (db: D1Database) => ({
   ownBookings: ownBookingStore(db),
   shares: shareStore(db),
   stats: statsStore(db),
+  statsDetails: statsDetailStore(db),
   customers: customerStore(db),
   firstPhones: firstPhoneStore(db),
   imports: importStore(db),
   importUses: importUseStore(db),
+  weekCopies: weekCopyStore(db),
   checkins: checkinStore(db),
 });
 
