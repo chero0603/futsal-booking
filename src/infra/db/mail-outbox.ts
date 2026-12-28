@@ -25,7 +25,7 @@ const pushJson = ({ push }: Notice) => (push ? JSON.stringify(push) : null);
 /** 前の日のお知らせ。id は、知らせる予約か申し込み。expiresAt を過ぎたら送らない */
 type Reminder = { id: string; expiresAt: Date };
 
-/** 送信待ちに入れる 1 通。1 回の操作で、いくつも入れるもの（bulk。イベントの中止、退会の取り消し）は、ほかのメールの後に送る */
+/** 送信待ちに入れる 1 通。1 回の操作で、いくつも入れるもの（bulk。イベントの中止と連絡、退会の取り消し）は、ほかのメールの後に送る */
 export type Queued = Mail & { bulk?: boolean };
 /**
  * 直前の文が行を変えたときだけ、メールを送信待ちに入れる文。操作と同じトランザクション（batch）の、操作のすぐ後に置く。
