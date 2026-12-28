@@ -5,7 +5,7 @@ import { type CustomerFilter, narrowedBy } from "../src/domain/customer.ts";
 import { awayDays } from "../src/domain/stats-details.ts";
 import { recordCourtDays } from "../src/infra/db/court-days.ts";
 import { mergedBy, type Twin } from "../src/domain/customer-merge.ts";
-import { booking, facilityDb, h, log, noMail, span, STAFF } from "./booking.ts";
+import { booking, event, facilityDb, h, log, noMail, span, STAFF } from "./booking.ts";
 import { weeklyDb } from "./stats.ts";
 import { putCustomer } from "./twins.ts";
 
@@ -299,6 +299,41 @@ test("1 週間分の複製と取り消しは、もとの週と、送られた回
   await check("list", list, ["e|i", "importId|tenantId"]);
   const source = () => weekCopies.source("t1", from, to);
   await check("source", source, ["u|event|booking", "startAt"], ">");
+});
+
+test("毎週のまとまりを読み、まとめて直し、中止するときは、その回と、その申し込みだけを読む。ほかの回と、ほかの施設は読まない", async () => {
+  const { events, eventSeries, check, planOf } = await opened();
+  const at = new Date("2026-12-23T00:00:00Z");
+  const content = { ...event(), id: "e1", version: 1, courtIds: ["A"], ...span(h(19), h(21)) };
+  const [subject, text, push] = ["", "", { title: "", body: "", path: "/" }];
+  const people = { entrants: "", waiters: "" };
+  const changing = [{ ...content, ...people, isChanged: true, opened: { subject, text, push } }];
+  const week = { id: "e1", version: 1, decidedAt: null, ...people, waits: true };
+  const canceling = [{ ...week, line: "", waitLine: "", head: "" }];
+  const mail = { subject, text, push };
+  const notices = { entered: mail, waiting: mail, both: mail };
+  const reads = {
+    weeks: () => eventSeries.weeks("t1", "s1"),
+    after: () => eventSeries.after("t1", "s1", at, at),
+    calls: () => eventSeries.calls("t1", "s1", at),
+    audience: () => eventSeries.audience("t1", [{ id: "e1", waits: true }]),
+    change: () => events.changeAfter("t1", "e1", changing, log()),
+    cancel: () => events.cancelAfter("t1", "e1", canceling, log(), notices),
+  };
+  for (const name of ["weeks", "after", "calls"] as const) {
+    await check(name, reads[name], ["e|event", "seriesId"]);
+    assert.doesNotMatch((await planOf(reads[name])).join("\n"), /\(tenantId=\? AND startAt/, name);
+  }
+  // 直すのも、中止するのも、送った回を ID で引く
+  for (const name of ["change", "cancel"] as const) {
+    await check(name, reads[name], ["e|event", "id"]);
+    await check(name, reads[name], ["u|courtUse", "eventId|startAt|id"], "[<=>]");
+  }
+  // 申し込みと待ちは、イベントで引く。申し込んだ人は、ID で引く
+  for (const name of ["after", "calls", "audience", "change", "cancel"] as const)
+    await check(name, reads[name], ["n|w|v|eventEntry|eventWait", "eventId"]);
+  for (const name of ["after", "calls", "audience", "change", "cancel"] as const)
+    await check(name, reads[name], ["p|customer", "id"]);
 });
 
 test("毎晩の、営業時間の控えは、コートと日が増えても、流す文も、受け取る行も、渡す値も増えない。料金は、コートで引く", async () => {

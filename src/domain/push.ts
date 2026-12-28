@@ -1,6 +1,8 @@
 // スマホの通知で知らせる内容（docs/booking.md「スマホの通知」）
 import { type Period, periodText } from "./schedule.ts";
 
+/** 予約の一覧。どの知らせも、ほかに開く画面が無ければ、ここを開く */
+export const RESERVATIONS = "/reservations";
 /** path は、押すと開く画面 */
 export type PushMessage = { title: string; body: string; path: string };
 
@@ -12,5 +14,5 @@ export const pushMessage = (
   title: string,
   { facility, name }: { facility: string; name: string },
   period: Period,
-  path = "/reservations",
+  path = RESERVATIONS,
 ): PushMessage => ({ title, body: `${facility}・${name}\n${periodText(period)}`, path });

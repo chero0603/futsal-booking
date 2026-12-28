@@ -8,9 +8,11 @@ import {
   canceledMail,
   changedMail,
   eventCanceledMail,
+  eventCanceledMails,
   type Notice,
   openedMail,
   remindMail,
+  WEEKS,
 } from "../src/domain/booking-mail.ts";
 import { timeOf } from "../src/domain/jst.ts";
 import { decision as test } from "./decision.ts";
@@ -126,6 +128,49 @@ test("イベントを中止したときのメール: 中止したイベントと
     subject,
     text: text("キャンセル待ちは、終わりました。料金も、キャンセル料もかかりません。"),
   });
+});
+
+/** まとめて中止した回（金曜から毎週）の、送信待ちに入れるときに、その人の回（回の番号と、待っていたか）を並べた後のメール */
+const canceledFor = (
+  to: "entered" | "waiting" | "both",
+  at: (readonly [number, "line" | "waitLine"])[],
+  name = "エンジョイ個サル",
+) => {
+  const dates = ["2026-12-25", "2027-01-01", "2027-01-08"];
+  const events = dates.map((date) => ({ name, startAt: timeOf(date, 19 * 60), endAt: timeOf(date, 21 * 60) }));
+  const { notices, weeks } = eventCanceledMails(config, FACILITY, events);
+  const { subject, text } = written(notices[to]);
+  assert.equal(text.split(WEEKS).length, 2, "回を書く所は、1 つ");
+  return { subject, text: text.replace(WEEKS, at.map(([i, line]) => weeks[i]?.[line]).join("\n")) };
+};
+test("まとめて中止したときのメール: その人の回を並べて、1 通にする。回が 1 つなら、1 回だけを中止したときと同じ", () => {
+  for (const to of ["entered", "waiting"] as const)
+    assert.deepEqual(canceledFor(to, [[0, "line"]]), written(eventCanceledMail(config, EVENT, FRIDAY, to)), to);
+  const text = (lines: string, ended: string) =>
+    `みなとフットサルが、次のイベントを中止しました。\n\n${lines}\n\n${ended}\n` +
+    `ご不明な点は、施設（電話 03-0000-0000）へご連絡ください。${FOOTER}`;
+  const first = "日時：2026年12月25日（金） 19:00〜21:00\nイベント：エンジョイ個サル";
+  const third = "日時：2027年1月8日（金） 19:00〜21:00\nイベント：エンジョイ個サル";
+  assert.deepEqual(
+    canceledFor("entered", [
+      [0, "line"],
+      [2, "line"],
+    ]),
+    {
+      subject: "【テスト会員】イベントが中止になりました",
+      text: text(`${first}\n\n${third}`, "申し込みは、取り消しになりました。キャンセル料は、かかりません。"),
+    },
+  );
+  assert.equal(
+    canceledFor("both", [
+      [0, "waitLine"],
+      [2, "line"],
+    ]).text,
+    text(
+      `${first}（キャンセル待ち）\n\n${third}`,
+      "申し込みは、取り消しになりました。キャンセル料は、かかりません。\nキャンセル待ちは、終わりました。",
+    ),
+  );
 });
 
 test("空きが出たときのメール: イベントと、空いた人数を書く所（数は、送信待ちに入れるときに決まる）、先着順であることを書く", () => {
@@ -263,6 +308,8 @@ test("施設やお客さんがリンクを書いていても、どのメール�
     canceledMail(config, booking({ court: LINKED }), FRIDAY, { fee: 0, by: "facility" }),
     eventCanceledMail(config, event, FRIDAY, "entered"),
     eventCanceledMail(config, event, FRIDAY, "waiting"),
+    canceledFor("entered", [[0, "line"]], LINKED),
+    canceledFor("both", [[1, "waitLine"]], LINKED),
     openedMail(config, event, { ...FRIDAY, type: "pickup" }),
     reminder({ access: LINKED }),
     remindMail(config, { ...ENTRY, entered: LINKED, access: "" }, { ...FRIDAY, price: 0, fees: [] }, FRIDAY.startAt),

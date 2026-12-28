@@ -4,8 +4,8 @@ import { test } from "node:test";
 import type { App } from "./app.ts";
 import { fill, span } from "./booking.ts";
 import { add, enter, entryOf, opened as openedEvent, page, waitOf } from "./entries.ts";
-import { EVENTS, make } from "./events.ts";
-import { addMember, addStaff, adminTab, signIn, staffTab, type Tab } from "./flows.ts";
+import { create, EVENTS, make } from "./events.ts";
+import { addMember, addStaff, adminTab, rows, signIn, staffTab, type Tab } from "./flows.ts";
 import { h, opened, TOP } from "./ledger.ts";
 import { BOOK } from "./reserve.ts";
 import { choose } from "./search.ts";
@@ -45,7 +45,10 @@ test("画面を開いても、認証の API を呼んでも、表の形を確か
   const customer = location?.split("?")[0] ?? "";
   putCustomer(app.db, "twin", { phone: "0312345678" });
   const picking = `${TOP}/schedule?customer=${customer.split("/").at(-1)}`;
-  await make(staff);
+  const event = await make(staff);
+  // 毎週まとめて作ったものは、まとまりの回を読む分だけ増える。まとめて直すか中止する画面でも、回の数では増えない
+  await create(staff, { "court-B": "", "court-A": "1", weeks: "12" });
+  const weekly = `${EVENTS}/${String(rows(app, "event", "id")[1]?.[0])}`;
   for (const [who, tab, pages] of [
     ["ログインしていない人", guest, { "/login": 0, "/staff/login": 0, "/admin/login": 0, "/f/umi": 4 }],
     ["会員", member, { "/mypage": 8, "/f/umi": 7, "/reservations": 5 }],
@@ -73,6 +76,19 @@ test("画面を開いても、認証の API を呼んでも、表の形を確か
       "スタッフのイベント",
       staff,
       { [EVENTS]: 6, [`${EVENTS}/recent`]: 6, [`${EVENTS}/ended`]: 6, [`${EVENTS}/week`]: 9 },
+    ],
+    [
+      "スタッフの、1 つのイベント",
+      staff,
+      {
+        [event]: 8,
+        [`${event}/edit`]: 6,
+        [`${event}/cancel`]: 7,
+        [weekly]: 9,
+        [`${weekly}/edit`]: 7,
+        [`${weekly}/cancel`]: 8,
+        [`${weekly}/cancel?scope=after`]: 8,
+      },
     ],
     ["代表者", owner, { [`${TOP}/stats/mail`]: 6 }],
     ["サービス管理者", admin, { "/admin": 2, "/admin/tenants": 3 }],
