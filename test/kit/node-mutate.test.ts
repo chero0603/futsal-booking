@@ -224,6 +224,34 @@ test("プラグインの実行エラーは未完了で終了し、生き残り�
   assert.equal(result.stdout.trim(), "flags.ts:2:18 false → true");
 });
 
+test("変異が 1 つも無ければ、何も確かめていないので、--plugin の有無によらず、未完了として失敗する", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "mutate-none-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  writeFileSync(join(cwd, "package.json"), '{"type":"module"}');
+  writeFileSync(join(cwd, "a.ts"), "// 変異の当たる式が無い\n");
+  mkdirSync(join(cwd, "test"));
+  writeFileSync(join(cwd, "test/a.test.ts"), 'import { test } from "node:test";\ntest("通る", () => {});\n');
+  const plugin = join(cwd, "runner.mjs");
+  writeFileSync(
+    plugin,
+    `
+    class Runner {
+      static inject = [];
+      capabilities() { return { reloadEnvironment: true }; }
+      async dryRun() { return { status: "complete", tests: [{ id: "t", name: "t", status: 0, timeSpentMs: 1 }] }; }
+      async mutantRun() { return { status: "survived", nrOfTests: 1 }; }
+    }
+    export const strykerPlugins = [{ kind: "TestRunner", name: "kit-node", injectableClass: Runner }];
+  `,
+  );
+  const script = fileURLToPath(new URL("../../kit/node/mutate.mjs", import.meta.url));
+  for (const args of [["--plugin", plugin], []]) {
+    const r = spawnSync("node", [script, ...args, "a.ts:1-1"], { cwd, encoding: "utf8" });
+    assert.deepEqual([r.status, r.stdout], [1, ""], args.join(" "));
+    assert.match(r.stderr, /変異が 1 つもありません/, args.join(" "));
+  }
+});
+
 test("プラグインのプロセスは、300 件ごとに作り直す（読み直したモジュールがたまって、遅くならないように）。どの変異も 1 回ずつ当てる", (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "decision-reuse-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
