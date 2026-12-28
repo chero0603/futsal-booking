@@ -60,6 +60,29 @@ test("はじめの値は、刻み 30 分・いちばん短い時間 1 時間・�
   assert.match(text, /お客さん個人の名前は、どの設定でも出ません/);
 });
 
+test("公開するまで、設定のどの画面からも、残りの作業の一覧に戻れる。公開すると、リンクは消える", async (t) => {
+  const { app, tab } = await prepared(t);
+  const paths = ["", "/booking", "/courts", "/cancel-fees", "/checkin", "/staff"].map((path) => TOP + path);
+  paths.push("/staff/t/t1/log", `${TOP}/courts/${idOf(app, "Aコート")}/rates`);
+  const LINK = '<a class="btn" href="/staff/t/t1">残りの作業の一覧に戻る</a>';
+  const links = async () => {
+    const pages = [];
+    for (const path of paths) pages.push((await tab.get(path)).text);
+    return pages.map((text) => text.split("残りの作業の一覧に戻る").length - 1 + Number(text.includes(LINK)));
+  };
+  assert.deepEqual(await links(), Array(8).fill(2), "1 つずつ");
+  const { text } = await tab.get(`${TOP}?done=saved`);
+  const at = ["保存しました。", LINK, "公開する</button>", 'id="slug"'].map((part) => text.indexOf(part));
+  assert.deepEqual(
+    at,
+    at.toSorted((a, b) => a - b),
+    "保存した知らせのすぐ下",
+  );
+  assert.ok(at.every((i) => i > 0));
+  await tab.post(`${TOP}/publish`);
+  assert.deepEqual(await links(), Array(8).fill(0));
+});
+
 test("予約の受け方を保存すると、次に開いたときも同じ値が出る", async (t) => {
   const { app, tab } = await signedInStaff(t);
   const sent = { step: "15", minMinutes: "45", maxMinutes: "90", openDays: "９０", closeHours: "0", showEvent: "1" };

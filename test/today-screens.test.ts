@@ -6,8 +6,20 @@ import { timeOf } from "../src/domain/jst.ts";
 import { type App } from "./app.ts";
 import { beforeBatch } from "./d1.ts";
 import { enter, make } from "./events.ts";
-import { addStaff, addTenant, button, named, press, rows, screen, sentBy, staffTab, type Tab } from "./flows.ts";
-import { book, type Form, FRIDAY, h, names, opened, panelOf, plain, SAME, TOP } from "./ledger.ts";
+import {
+  addStaff,
+  addTenant,
+  button,
+  named,
+  press,
+  rows,
+  screen,
+  sentBy,
+  signedInStaff,
+  staffTab,
+  type Tab,
+} from "./flows.ts";
+import { book, type Form, FRIDAY, h, names, NOW, opened, panelOf, plain, SAME, TOP } from "./ledger.ts";
 
 const HANAKO = { phone: "09000000002", known: "09000000002", name: "鈴木 花子" };
 /** 予約の画面のパスから、「今日」の画面の行の印 */
@@ -442,4 +454,290 @@ test("「今日」は、代表者・管理者・担当者が使える。ほか�
     await visit(tab, path, i % 2 ? "戻す" : "受付");
     assert.deepEqual(saved(app), [[i % 2 ? "booked" : "arrived", null]], role);
   }
+});
+
+// ---------- 公開するまでの一覧 ----------
+
+const SETTINGS = `${TOP}/settings`;
+const IMPORT = `${TOP}/import`;
+/** 残りの作業の一覧。出ていなければ null。rows は、名前と状態と、「開く」の行き先か、押せるボタン */
+function setupIn(html: string) {
+  const box = /<section class="tasks setup">(.*?)<\/section>/s.exec(html)?.[1];
+  if (box === undefined) return null;
+  const [before = "", list = ""] = box.split('<ol class="rows">');
+  const [, id, next = ""] = /<div id="next-(\w+)">(.*?)<\/div>/s.exec(before) ?? assert.fail("次の作業が無い");
+  const link = /<a class="btn" href="([^"]*)">([^<]*)<\/a>/.exec(next);
+  return {
+    heading: plain(/<h2>(.*?)<\/h2>/s.exec(box)?.[1] ?? ""),
+    id,
+    next: plain(/<h3>(.*?)<\/h3>/s.exec(next)?.[1] ?? ""),
+    about: plain(/<p>(.*?)<\/p>/s.exec(next)?.[1] ?? ""),
+    go: link && [link[2], link[1]],
+    buttons: names(next, /<button [^>]*>([^<]*)</g),
+    notice: plain(/<p class="alert info">(.*?)<\/p>/s.exec(box)?.[1] ?? ""),
+    rows: names(list, /<li [^>]*>(.*?)<\/li>/gs).map((row) =>
+      [
+        plain(/<div>(.*?)<\/div>/s.exec(row)?.[1] ?? ""),
+        /<a class="btn btn-small" href="([^"]*)" aria-label="[^"]+を開く">開く<\/a>/.exec(row)?.[1],
+        ...names(row, /<button [^>]*>([^<]*)</g),
+      ].filter(Boolean),
+    ),
+    current: names(list, /<li id="s-(\w+)" aria-current="step">/g),
+  };
+}
+const setupAt = async (tab: Tab, query = "") => setupIn((await tab.get(`${TOP}${query}`)).text);
+/** 出ている一覧 */
+const shownAt = async (tab: Tab) => (await setupAt(tab)) ?? assert.fail("一覧が無い");
+/** 行ごとの状態だけを、上から順に。「済み」「残り」「使わない」 */
+const statesOf = async (tab: Tab) =>
+  (await shownAt(tab)).rows.map(([row = ""]) => / (済み|残り|使わない)/.exec(row)?.[1]).join("・");
+/** 作ったばかりの施設 t1（コートも案内も無い）を開いたスタッフ */
+async function made(t: Parameters<typeof opened>[0], role = "owner") {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  return signedInStaff(t, role);
+}
+const GUIDE = {
+  slug: "umi",
+  about: "",
+  city: "江東区",
+  address: "東京都みなと区港町1-2-3",
+  access: "",
+  point: "",
+  phone: "03-0000-0000",
+};
+const courtId = (app: App, name: string) => String(rows(app, "court", "name", "id").find(([own]) => own === name)?.[1]);
+const addCourt = (tab: Tab, name: string) => tab.post(`${SETTINGS}/courts`, { name, note: "" });
+const addRate = (app: App, tab: Tab, name: string) =>
+  tab.post(`${SETTINGS}/courts/${courtId(app, name)}/rates`, {
+    "day-2": "1",
+    start: String(h(10)),
+    end: String(h(22)),
+    "price-general-visitor": "8000",
+    "price-general-member": "",
+  });
+/** 案内・コート・料金を入れて、取り込みと QR は「使わない」にし、残りを公開だけにする */
+async function readied(app: App, tab: Tab) {
+  await tab.post(SETTINGS, GUIDE);
+  await addCourt(tab, "Aコート");
+  await addRate(app, tab, "Aコート");
+  for (let i = 0; i < 5; i++) await press(tab, TOP, "使わない");
+}
+/** 残りの作業が 1 つも済んでいないときの、一覧の行 */
+const ROWS = [
+  ["施設の案内 残り", SETTINGS],
+  ["コートと料金 残り", `${SETTINGS}/courts`],
+  ["お客さん 残り", `${IMPORT}/customers`],
+  ["休業 残り", `${IMPORT}/closures`],
+  ["先の予約 残り", `${IMPORT}/bookings`],
+  ["イベント 残り", `${IMPORT}/events`],
+  ["受付の QR 残り", `${SETTINGS}/checkin`],
+  ["公開 残り ほかの作業が済むと、上に「公開する」が出ます。"],
+];
+const OPTIONAL = ["customers", "closures", "bookings", "events", "poster"];
+const UNUSED = "お客さん・休業・先の予約・イベント・受付の QR".split("・");
+
+test("公開するまで、代表者と管理者の「今日」の一番上に、残りの作業が、施設の案内・コートと料金・お客さん・休業・先の予約・イベント・受付の QR・公開の順に出る", async (t) => {
+  const { app, tab } = await made(t);
+  const expected = {
+    heading: "公開するまでの作業 残り 8 つ",
+    id: "guide",
+    next: "次はこれ：施設の案内",
+    about: "公開ページのアドレス・住所・電話番号などを入れます。",
+    go: ["施設の案内を入れる", SETTINGS],
+    buttons: [],
+    rows: ROWS,
+    current: ["guide"],
+  };
+  const { notice, ...first } = await shownAt(tab);
+  assert.deepEqual(first, expected);
+  assert.ok(notice);
+  assert.deepEqual(await setupAt(tab, "?date=2026-12-30"), { ...expected, notice }, "ほかの日");
+  const { text } = await tab.get(TOP);
+  assert.ok(text.indexOf('class="tasks setup"') < text.indexOf('class="tasks"'), "やることより上");
+  assert.deepEqual(todo(text), NOTHING);
+  addStaff(app, "s2", "kanri@example.jp", "t1", "admin");
+  assert.deepEqual(await setupAt(await staffTab(app, "kanri@example.jp")), { ...expected, notice }, "管理者");
+});
+
+test("担当者・外部スタッフ・公開した施設には、残りの作業を出さない。公開をやめると、「使わない」は残ったまま、また出る", async (t) => {
+  const { app, tab } = await made(t);
+  for (const role of ["member", "external"]) {
+    addStaff(app, role, `${role}@example.jp`, "t1", role);
+    assert.equal(await setupAt(await staffTab(app, `${role}@example.jp`)), null, role);
+  }
+  await readied(app, tab);
+  const { heading, next, about, go, buttons, notice, rows: listed } = await shownAt(tab);
+  assert.deepEqual(
+    [heading, next, go, buttons, notice],
+    ["公開するまでの作業 残り 1 つ", "次はこれ：公開", null, ["公開する"], ""],
+  );
+  assert.equal(about, "お客さんが施設のページを開けるようになります。");
+  assert.deepEqual(listed.at(-1), ["公開 残り"]);
+  assert.equal((await press(tab, TOP, "公開する")).location, `${SETTINGS}?done=published`);
+  assert.equal(await setupAt(tab), null, "公開した");
+  assert.equal((await app.browser().get("/f/umi")).status, 200);
+  await press(tab, SETTINGS, "公開をやめる");
+  assert.equal(await statesOf(tab), "済み・済み・使わない・使わない・使わない・使わない・使わない・残り");
+});
+
+test("作ったままの施設では、どれも「残り」。案内を保存し、出しているどのコートにも料金を入れると「済み」になり、次が進む", async (t) => {
+  const { app, tab } = await made(t);
+  assert.equal(await statesOf(tab), Array(8).fill("残り").join("・"));
+  await tab.post(SETTINGS, GUIDE);
+  const courts = async () => {
+    const { heading, next, about, go, rows: listed } = await shownAt(tab);
+    assert.equal(listed[0]?.[0], "施設の案内 済み");
+    return { left: heading.replace(/\D+/g, ""), next, about, go, state: listed[1]?.[0] };
+  };
+  const LEFT = { left: "7", next: "次はこれ：コートと料金", state: "コートと料金 残り" };
+  const HIDE = "貸さないコートは、「コートと料金」で隠してください。";
+  const first = {
+    ...LEFT,
+    about: "貸すコートと、時間ごとの料金を入れます。料金の無いコートは、予約できません。",
+    go: ["コートと料金を入れる", `${SETTINGS}/courts`],
+  };
+  assert.deepEqual(await courts(), first);
+  /** 料金の無いコートの、次の作業 */
+  const without = (name: string, text: string) => ({
+    ...LEFT,
+    about: `${text}、まだありません。${HIDE}`,
+    go: [`${name}の料金を入れる`, `${SETTINGS}/courts/${courtId(app, name)}/rates`],
+  });
+  for (const name of ["Aコート", "Bコート", "Cコート"]) await addCourt(tab, name);
+  assert.deepEqual(await courts(), without("Aコート", "Aコートなど、3 面の料金が"));
+  await addRate(app, tab, "Aコート");
+  await addRate(app, tab, "Cコート");
+  assert.deepEqual(await courts(), without("Bコート", "Bコートの料金が"));
+  await tab.post(`${SETTINGS}/courts/${courtId(app, "Bコート")}/hide`);
+  const done = { left: "6", next: "次はこれ：お客さん", state: "コートと料金 済み" };
+  const { about: _, go, ...after } = await courts();
+  assert.deepEqual([after, go], [done, ["お客さんの名簿を取り込む", `${IMPORT}/customers`]]);
+  // 隠した種類の料金しか無いコートは、予約できない
+  app.db.exec(
+    `UPDATE "facility" SET "kinds" = '[{"id":"general","name":"一般","note":"","hidden":true},{"id":"x","name":"学生","note":"","hidden":false}]'`,
+  );
+  assert.deepEqual(await courts(), without("Aコート", "Aコートなど、2 面の料金が"));
+  app.db.exec(`UPDATE "court" SET "hidden" = 1`);
+  assert.deepEqual(await courts(), first, "出しているコートが無い");
+});
+
+test("受付の QR は、いまの紙を開くと「済み」。QR を作り直すか、公開ページのアドレスを変えると、また「残り」になる", async (t) => {
+  const { app, tab } = await made(t);
+  const poster = async () => (await shownAt(tab)).rows[6]?.[0];
+  const open = () => tab.get(`${SETTINGS}/checkin`);
+  await open();
+  assert.equal(await poster(), "受付の QR 残り", "アドレスが無いので、まだ紙が無い");
+  await tab.post(SETTINGS, GUIDE);
+  assert.equal(await poster(), "受付の QR 残り");
+  await open();
+  assert.equal(await poster(), "受付の QR 済み");
+  await press(tab, `${SETTINGS}/checkin/renew`, "作り直す");
+  assert.equal(await poster(), "受付の QR 残り", "作り直した");
+  await open();
+  assert.equal(await poster(), "受付の QR 済み");
+  await tab.post(SETTINGS, { ...GUIDE, slug: "umi2" });
+  assert.equal(await poster(), "受付の QR 残り", "アドレスを変えた");
+  // 公開している間に開いた紙も、公開をやめた後に「済み」のまま
+  await addCourt(tab, "Aコート");
+  await press(tab, SETTINGS, "公開する");
+  await open();
+  await press(tab, SETTINGS, "公開をやめる");
+  assert.equal(await poster(), "受付の QR 済み");
+  // 紙を出している間に、ほかの人が作り直した
+  await tab.post(SETTINGS, GUIDE);
+  app.hook.before = async (sql) => {
+    if (!sql.includes("posterFor")) return;
+    app.hook.before = () => {};
+    await tab.post(`${SETTINGS}/checkin/renew`);
+  };
+  await open();
+  assert.equal(await poster(), "受付の QR 残り");
+});
+
+test("取り込みと QR は「使わない」を選ぶと残りから外れ、「やっぱり使う」で戻る。施設の案内・コートと料金・公開には「使わない」が無い", async (t) => {
+  const { app, tab } = await made(t);
+  assert.deepEqual((await shownAt(tab)).buttons, []);
+  await tab.post(SETTINGS, GUIDE);
+  assert.deepEqual((await shownAt(tab)).buttons, []);
+  await addCourt(tab, "Aコート");
+  await addRate(app, tab, "Aコート");
+  for (const [i, name] of UNUSED.entries()) {
+    const { heading, id, next, buttons } = await shownAt(tab);
+    assert.deepEqual(
+      [heading, id, next, buttons],
+      [`公開するまでの作業 残り ${6 - i} つ`, OPTIONAL[i], `次はこれ：${name}`, ["使わない"]],
+    );
+    assert.equal((await press(tab, TOP, "使わない")).location, TOP);
+    assert.deepEqual((await shownAt(tab)).rows[i + 2], [`${name} 使わない`, "やっぱり使う"]);
+  }
+  assert.deepEqual((await shownAt(tab)).buttons, ["公開する"]);
+  const { text } = await tab.get(TOP);
+  assert.deepEqual(
+    names(text, /<button [^>]*aria-label="([^"]*)"[^>]*>やっぱり使う/g),
+    UNUSED.map((name) => `${name}を、やっぱり使う`),
+  );
+  // 上から 1 つめの「やっぱり使う」は、お客さん
+  assert.equal((await press(tab, TOP, "やっぱり使う")).location, TOP);
+  const { next, heading, rows: listed } = await shownAt(tab);
+  assert.deepEqual([heading, next, listed[2]], ["公開するまでの作業 残り 2 つ", "次はこれ：お客さん", ROWS[2]]);
+});
+
+test("2 人が、前から開いていた画面で別々の作業を「使わない」にしても、どちらも残る。同じボタンを 2 回押しても、変わらない", async (t) => {
+  const { app, tab } = await made(t);
+  await readied(app, tab);
+  await press(tab, TOP, "やっぱり使う");
+  const stale = (await tab.get(TOP)).text;
+  addStaff(app, "s2", "kanri@example.jp", "t1", "admin");
+  const other = await staffTab(app, "kanri@example.jp");
+  await press(other, TOP, "やっぱり使う");
+  assert.equal(await statesOf(tab), "済み・済み・残り・残り・使わない・使わない・使わない・残り");
+  const unuse = button(tab, stale, "使わない");
+  for (let i = 0; i < 2; i++) await unuse();
+  assert.equal(await statesOf(tab), "済み・済み・使わない・残り・使わない・使わない・使わない・残り");
+  await press(other, TOP, "使わない");
+  assert.equal(await statesOf(tab), "済み・済み・使わない・使わない・使わない・使わない・使わない・残り");
+});
+
+test("移ってくる施設のために、前のサービスを解約する前に、名簿と予約を書き出すように注意する。4 つの取り込みが、どれも「使わない」なら出さない", async (t) => {
+  const { app, tab } = await made(t);
+  const NOTICE =
+    "ほかのサービスから移るときは、 前のサービスを解約する前に、名簿と予約を書き出してください。 解約すると、書き出せなくなることがあります。";
+  assert.equal((await shownAt(tab)).notice, NOTICE);
+  await tab.post(SETTINGS, GUIDE);
+  await addCourt(tab, "Aコート");
+  await addRate(app, tab, "Aコート");
+  for (let i = 0; i < 4; i++) {
+    assert.equal((await shownAt(tab)).notice, NOTICE, UNUSED[i]);
+    await press(tab, TOP, "使わない");
+  }
+  const { next, notice } = await shownAt(tab);
+  assert.deepEqual([next, notice], ["次はこれ：受付の QR", ""]);
+});
+
+test("担当者は「使わない」を送れず（403）、ほかの施設のスタッフには 404。施設の案内や、知らない値を送っても、何も変わらない", async (t) => {
+  const { app, tab } = await made(t);
+  const saved = () => rows(app, "facility", "tenantId", "unusedSteps");
+  addTenant(app, "t2", "やま");
+  addStaff(app, "x", "other@example.jp", "t2", "owner");
+  addStaff(app, "m", "member@example.jp", "t1", "member");
+  const [other, member] = [await staffTab(app, "other@example.jp"), await staffTab(app, "member@example.jp")];
+  const sent = { unused: "events" };
+  assert.equal((await member.post(`${TOP}/setup`, sent)).status, 403);
+  assert.equal((await other.post(`${TOP}/setup`, sent)).status, 404);
+  assert.equal((await app.browser().post(`${TOP}/setup`, sent)).location, `/staff/login?next=${TOP}`);
+  for (const value of [
+    { unused: "guide" },
+    { unused: "courts" },
+    { unused: "publish" },
+    { unused: "x" },
+    { x: "events" },
+    {},
+  ])
+    assert.equal((await tab.post(`${TOP}/setup`, value)).location, TOP);
+  assert.deepEqual(saved(), [
+    ["t1", "[]"],
+    ["t2", "[]"],
+  ]);
+  assert.equal((await tab.post(`${TOP}/setup`, sent)).location, TOP);
+  assert.deepEqual(saved()[0], ["t1", '["events"]']);
 });

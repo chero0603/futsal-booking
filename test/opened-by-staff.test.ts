@@ -367,6 +367,7 @@ const UNCHECKED: [reason: string, routes: string[]][] = [
       "settings/kinds",
       "settings/publish",
       "settings/unpublish",
+      "setup",
     ]),
   ],
   [

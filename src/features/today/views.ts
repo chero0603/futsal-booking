@@ -2,6 +2,7 @@
 import { html } from "hono/html";
 import type { Html } from "../../http/views/layout.ts";
 import { cautionBand, visitForm, type Visits } from "../../http/views/visit.ts";
+import { type SetupView, setupList } from "./setup-views.ts";
 
 /** 日時と場所と、予約した人かイベントの名前。href は、その予約かイベントの画面 */
 type Head = { hours: string; court: string; name: string; href: string };
@@ -21,11 +22,12 @@ ${
 </section>`;
 
 /**
- * 一番上に、やることを出す（todos。出さないなら null）。見出しは日付。previous と next は、前の日と次の日（見られない日なら null）、back は、
- * ほかの日を見ているときの今日。count は、その日の件数。rows は、イベントの行（eventRow）と、予約の行（visitRow か
- * glanceRow）
+ * 一番上に、公開するまでの一覧（setup）と、やること（todos）を出す（出さないなら null）。見出しは日付。previous と next は、前の日と次の日
+ * （見られない日なら null）、back は、ほかの日を見ているときの今日。count は、その日の件数。rows は、イベントの行（eventRow）と、予約の行
+ * （visitRow か glanceRow）
  */
 export const todayBody = (v: {
+  setup: SetupView | null;
   todos: Todo[] | null;
   heading: string;
   previous: string | null;
@@ -34,6 +36,7 @@ export const todayBody = (v: {
   count: string;
   rows: Html[];
 }): Html => html`<div data-fresh>
+${v.setup && setupList(v.setup)}
 ${v.todos && todoList(v.todos)}
 <div id="day">
 <h1>${v.heading}</h1>

@@ -106,6 +106,27 @@ test("画面を開いても、認証の API を呼んでも、表の形を確か
     }
 });
 
+test("公開した施設の「今日」では、残りの作業を読まない。公開する前の代表者には、1 文だけ増える", async (t) => {
+  const { app, tab: member } = await opened(t);
+  addStaff(app, "s2", "daihyo@example.jp", "t1", "owner");
+  addStaff(app, "s3", "gaibu@example.jp", "t1", "external");
+  const tabs = {
+    owner: await staffTab(app, "daihyo@example.jp"),
+    member,
+    external: await staffTab(app, "gaibu@example.jp"),
+  };
+  const counts = async () => {
+    const sent = [];
+    for (const [role, tab] of Object.entries(tabs)) sent.push([role, await queriesOf(app, tab, TOP)] as const);
+    return new Map(sent);
+  };
+  const published = await counts();
+  for (const [role, sent] of published) assert.ok(!sent.some((sql) => /unusedSteps|importRun/.test(sql)), role);
+  app.db.exec(`UPDATE "facility" SET "publishedAt" = NULL`);
+  for (const [role, sent] of await counts())
+    assert.equal(sent.length - (published.get(role)?.length ?? 0), role === "owner" ? 1 : 0, role);
+});
+
 /** 登録なしで本人を確かめた人の読み: 確かめたアドレスと、同じアドレスの会員がいないか */
 const GUEST = [/FROM "verification" WHERE "identifier" IN/, /FROM "user" WHERE lower\("email"\)/];
 

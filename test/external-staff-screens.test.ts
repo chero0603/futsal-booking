@@ -131,6 +131,7 @@ const CLOSED = [
   "POST /staff/t/:id/settings/staff/members/:memberId/:operation{role|remove}",
   "POST /staff/t/:id/settings/staff/members/:memberId/renew",
   "POST /staff/t/:id/settings/unpublish",
+  "POST /staff/t/:id/setup",
   "GET /staff/t/:id/stats",
   "GET /staff/t/:id/stats/mail",
   "POST /staff/t/:id/stats/mail",
@@ -255,6 +256,7 @@ test("外部スタッフは、見る画面のほかは、どのルートを開�
     note: "x",
     caution: "x",
     receive: "1",
+    unused: "events",
     // 自分の設定の画面（stats/mail）が、開いた人を確かめるため
     member: "s2",
   };

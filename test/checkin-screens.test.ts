@@ -423,7 +423,7 @@ test("QR を作り直すと、前の QR は使えなくなる。公開してい�
   assert.deepEqual(state(app), [["booked", null]]);
 });
 
-test("設定の「受付の QR」に、施設の名前の入った、貼る紙が出る。公開していなければ、公開すると使えることを書く", async (t) => {
+test("設定の「受付の QR」に、施設の名前の入った、貼る紙が出る。公開する前でも、公開ページのアドレスがあれば印刷でき、使えるのは公開した後だと書く。アドレスが無ければ、先に決めるように案内する", async (t) => {
   const app = onFriday(t);
   const tab = await manager(app);
   const page = await tab.get(QR);
@@ -432,11 +432,21 @@ test("設定の「受付の QR」に、施設の名前の入った、貼る紙�
   assert.equal(plain(poster), "うみ 受付は、スマホでできます カメラで読んで 「受付する」を押してください");
   assert.match(plain(page.text), /写真に撮られて外から使われたときは、QR を作り直すと、前の QR は使えなくなります。/);
   assert.deepEqual(screen(page).links, [`${QR}/renew QR を作り直す`]);
+  const BEFORE = "お客さんがこの QR を使えるのは、施設を公開した後です。";
+  assert.ok(!page.text.includes(BEFORE));
   app.db.exec(`UPDATE "facility" SET "publishedAt" = NULL`);
   const closed = await tab.get(QR);
-  assert.match(closed.text, /<p>施設を公開すると、お客さんが自分で受付するための QR を、ここで印刷できます。<\/p>/);
-  assert.doesNotMatch(closed.text, /class="poster"|QR を作り直す/);
-  assert.ok(!closed.text.includes(checkinKey(app)));
+  assert.equal(/<div class="poster">(.*?)<\/div>/s.exec(closed.text)?.[1], poster, "公開した後と、同じ紙");
+  assert.ok(closed.text.includes(`<p>${BEFORE}</p>`));
+  assert.equal((await tab.get(pathOf(app))).status, 404, "公開する前は、使えない");
+  app.db.exec(`UPDATE "facility" SET "slug" = NULL`);
+  const unnamed = await tab.get(QR);
+  assert.match(
+    unnamed.text,
+    /<p>先に、<a href="\/staff\/t\/t1\/settings">施設の案内<\/a>で、公開ページのアドレスを決めてください。QR には、そのアドレスが入ります。<\/p>/,
+  );
+  assert.doesNotMatch(unnamed.text, /class="poster"|QR を作り直す/);
+  assert.ok(!unnamed.text.includes(checkinKey(app)));
 });
 
 test("合い言葉は、だれでも見られる施設のページと、担当者の画面には出ない", async (t) => {
