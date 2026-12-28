@@ -373,3 +373,55 @@ await step(
     }
   },
 );
+
+await step(
+  "間隔の途中に入れ直して進んだコードの画面は、再送する前なら、開き直しても続け方の案内を出し、再送した後は、「戻る」で戻っても出さない（コードの画面の 4 つ）",
+  async () => {
+    const email = "resend.back@example.com";
+    const member = new Client(UA.iphone);
+    await member.signUpByEmail(email, "さき");
+    const browser = await chromium.launch();
+    try {
+      for (const { enter, code, to, client } of [
+        { enter: "/login?next=%2Freservations", code: "/login/email/code?next=%2Freservations", to: email },
+        { enter: "/email/change", code: "/email/change/code", to: "resend.moved@example.com", client: member },
+        // スタッフと管理者は、登録の無いアドレスでも、同じ画面へ進む
+        { enter: "/staff/login", code: "/staff/login/code", to: email },
+        { enter: "/admin/login", code: "/admin/login/code", to: email },
+      ]) {
+        resetThrottle();
+        const page = await openPage(browser, {}, client);
+        const notice = page.getByText("前のコードで進めないときは");
+        const recent = `${B}${code}${code.includes("?") ? "&" : "?"}sent=recent`;
+        for (const url of [B + code, recent]) {
+          await page.goto(B + enter);
+          await page.fill("#email", to);
+          await page.click("text=コードを送る");
+          await page.waitForURL(url);
+        }
+        // 30 秒の間隔が明けたことにして、開き直す
+        db.exec('UPDATE "throttle" SET "lastAt" = "lastAt" - 31000');
+        await page.reload();
+        assert.equal(await notice.count(), 1, `${enter}: 再送する前`);
+        // 離れたときの画面をそのまま出すブラウザ（ここの Chromium は、いつも開き直す）のために、離れた後の画面も見る
+        await page.evaluate(() =>
+          document.addEventListener("visibilitychange", () =>
+            sessionStorage.setItem("left", document.querySelector("main").innerText),
+          ),
+        );
+        await page.click("text=コードを再送する");
+        await page.getByText("コードを再送しました。").waitFor();
+        const left = await page.evaluate(() => sessionStorage.getItem("left"));
+        assert.match(left, /コードを再送する/, enter);
+        assert.doesNotMatch(left, /前のコードで進めないときは/, `${enter}: 離れた後の画面`);
+        await page.goBack();
+        assert.equal(page.url(), B + code);
+        await page.getByRole("button", { name: "コードを再送する" }).waitFor();
+        assert.equal(await notice.count(), 0, `${enter}: 再送した後に戻る`);
+        await page.context().close();
+      }
+    } finally {
+      await browser.close();
+    }
+  },
+);

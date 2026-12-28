@@ -7,21 +7,23 @@ import { recordIfChanged } from "./audit-log.ts";
 import { registeredRow } from "./customers.ts";
 import { all, date, flag, one } from "./rows.ts";
 
+/** 回（"importRun"）の種類。week は、「1 週間分を複製する」（week-copies.ts）で、取り込みではない */
+export type RunKind = ImportKind | "week";
 /** 回を作る文。もうあれば、何もしない */
-export const startRun = (db: D1Database, kind: ImportKind, tenantId: string, id: string, now: Date) =>
+export const startRun = (db: D1Database, kind: RunKind, tenantId: string, id: string, now: Date) =>
   db
     .prepare(
       'INSERT INTO "importRun" ("id", "tenantId", "createdAt", "kind") VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING',
     )
     .bind(id, tenantId, now.toISOString(), kind);
 /** 回（run で引く）に入れられるかの条件。施設（?1）の、同じ種類の、取り消していない回 */
-export const isOpen = (kind: ImportKind, run: string) =>
+export const isOpen = (kind: RunKind, run: string) =>
   `EXISTS (SELECT 1 FROM "importRun" WHERE "id" = ${run} AND "tenantId" = ?1 AND "kind" = '${kind}' AND "canceledAt" IS NULL)`;
 /**
  * 回を取り消す文。まだ 1 つも届いていない回も、後から届いた分が入らないように、取り消しておく。もう取り消してある回・ほかの施設の回・違う
  * 種類の回では、何もしない
  */
-export const closeRun = (db: D1Database, kind: ImportKind, tenantId: string, id: string, now: Date) =>
+export const closeRun = (db: D1Database, kind: RunKind, tenantId: string, id: string, now: Date) =>
   db
     .prepare(
       `INSERT INTO "importRun" ("id", "tenantId", "createdAt", "canceledAt", "kind") VALUES (?1, ?2, ?3, ?3, ?4)
@@ -78,6 +80,8 @@ const RUN = `i."id", i."kind", i."createdAt", i."canceledAt" IS NOT NULL AS "can
 /** 回の行の数。休業は、面の数でなく、表の行（ID の行目）の数。途中で止まった画面が、ここまでに入った数を出すのに使う */
 const LINES = `iif(i."kind" = 'closures', (SELECT count(DISTINCT CAST(substr("id", length(i."id") + 2) AS INTEGER))
   FROM "courtUse" WHERE ${closuresOf('i."id"')}), ${countOf(false)})`;
+/** 回 i が、取り込みの回か（1 週間分の複製の回は、week-copies.ts で見る） */
+const IS_IMPORT = `i."kind" <> 'week'`;
 /** count は、その回で入って、いまもある、お客さんの人数か、予約の件数か、休業の面の数 */
 const runRow = z.object({
   id: z.string(),
@@ -144,7 +148,7 @@ export const importStore = (db: D1Database) => ({
     one(
       db
         .prepare(
-          `SELECT ${RUN}, ${countOf(true)} AS "kept", ${LINES} AS "lines" FROM "importRun" i WHERE i."tenantId" = ? AND i."id" = ?`,
+          `SELECT ${RUN}, ${countOf(true)} AS "kept", ${LINES} AS "lines" FROM "importRun" i WHERE i."tenantId" = ? AND i."id" = ? AND ${IS_IMPORT}`,
         )
         .bind(tenantId, id),
       runRow.extend({ kept: z.number(), lines: z.number() }),
@@ -154,7 +158,9 @@ export const importStore = (db: D1Database) => ({
   list: (tenantId: string) =>
     all(
       db
-        .prepare(`SELECT ${RUN} FROM "importRun" i WHERE i."tenantId" = ? ORDER BY i."createdAt" DESC, i."id" LIMIT 20`)
+        .prepare(
+          `SELECT ${RUN} FROM "importRun" i WHERE i."tenantId" = ? AND ${IS_IMPORT} ORDER BY i."createdAt" DESC, i."id" LIMIT 20`,
+        )
         .bind(tenantId),
       runRow,
     ),

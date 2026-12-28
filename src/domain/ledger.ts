@@ -1,6 +1,6 @@
 // スタッフの台帳の規則（docs/booking-staff.md「台帳」）。表は、お客さんのスケジュール表と同じもの（schedule.ts）
 import { type Asked, type BookingDay, isOpen } from "./booking.ts";
-import { DAY_END, offered, openHours, quote, type RateKind } from "./court-rate.ts";
+import { DAY_END, dayType, offered, openHours, quote, type RateKind } from "./court-rate.ts";
 import type { BookingRules } from "./facility.ts";
 import { addDays, dateOf, timeOf } from "./jst.ts";
 import { type CourtUse, isTaken, lentHours, TIMES, WEEK } from "./schedule.ts";
@@ -13,7 +13,7 @@ export const MAX_WEEKS = 12;
 type Court = BookingDay["courts"][number];
 type Span = { start: number; end: number };
 /** コートの使う面 */
-const partsOf = (court: Court) => court.parts ?? [court.id];
+const partsOf = (court: Pick<Court, "id" | "parts">) => court.parts ?? [court.id];
 
 /** 台帳で入れるときの条件。ネットの受け方のうち、刻みだけを使う。今日なら、過ぎた時刻にも入れられる */
 export const staffRules = (step: BookingRules["step"], now: Date): Pick<BookingDay, "rules" | "now"> => ({
@@ -58,6 +58,24 @@ export const canUse = (day: BookingDay, court: Court, span: Span) =>
 /** コートを、その時間に休業にできるか。使える時間のほか、空いている 1 日なら、営業時間によらず、できる */
 export const canClose = (day: BookingDay, court: Court, span: Span) =>
   span.start === 0 && span.end === DAY_END ? !isTaken(court, day.date, day.uses, span) : canUse(day, court, span);
+
+/**
+ * コートを、その日の span に貸しているか（空きは見ない）を返す関数を作る。その面をすべて使うコート（courts）の、どれか 1 つを貸していれば
+ * よい。何百件もまとめて確かめられるように、貸している時間は、コートと日の区分ごとに 1 回だけ数える
+ */
+export function lentChecker(courts: Omit<Court, "name">[]) {
+  const lent = new Map<string, Span[]>();
+  const hoursOf = ({ id, rates }: Omit<Court, "name">, date: string) => {
+    const key = `${id} ${dayType(date)}`;
+    const hours = lent.get(key) ?? lentHours(rates, date);
+    lent.set(key, hours);
+    return hours;
+  };
+  return (target: Pick<Court, "id" | "parts">, { date, start, end }: Span & { date: string }) =>
+    courts
+      .filter((court) => partsOf(target).every((id) => partsOf(court).includes(id)))
+      .some((court) => hoursOf(court, date).some((hours) => hours.start <= start && end <= hours.end));
+}
 
 /** 複製するときに、はじめに入れておく日。もとの日の 1 週間後か、それも過ぎていれば、今日から先の、はじめの同じ曜日の日 */
 export const copyDate = (date: string, today: string) =>

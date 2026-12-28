@@ -96,7 +96,11 @@ test("「イベントを作る」を押すと、「前のイベントから作�
   for (const role of ["owner", "admin", "member"]) {
     const { app, tab } = await opened(t, role);
     const top = screen(await tab.get(EVENTS)).links;
-    assert.deepEqual(top, [`${EVENTS}/recent イベントを作る`, `${EVENTS}/ended 終わったイベントを見る`]);
+    assert.deepEqual(top, [
+      `${EVENTS}/recent イベントを作る`,
+      `${EVENTS}/week 1 週間分を複製する`,
+      `${EVENTS}/ended 終わったイベントを見る`,
+    ]);
     assert.equal((await tab.get(`${EVENTS}/recent`)).location, NEW);
     // 1 年より前のイベントしか無い施設も、同じ
     const span = { startAt: timeOf("2025-12-22", h(19)), endAt: timeOf("2025-12-22", h(21)), detail: "" };
@@ -118,7 +122,7 @@ test("「イベントを作る」を押すと、「前のイベントから作�
 test("作る欄には、1 面のコートと、開いている時刻、隠していない種類だけが並ぶ。表に出すかは、施設の設定がはじめの値になる", async (t) => {
   const { app, tab } = await opened(t);
   const { text } = await tab.get(NEW);
-  assert.deepEqual(select(text, "type"), { options: ["個人参加", "大会", "スクール"], disabled: [], value: "pickup" });
+  assert.deepEqual(select(text, "type"), { options: ["個人参加", "スクール", "大会"], disabled: [], value: "pickup" });
   const [start, end] = [select(text, "start"), select(text, "end")];
   assert.deepEqual([start.options[0], start.options.at(-1), start.value], ["10:00", "23:00", String(h(19))]);
   assert.deepEqual([end.options.length, end.value], [27, String(h(21))], "30 分ごと");
@@ -440,7 +444,7 @@ test("一覧には、これからのイベントが、1 年先まで時刻の順
     paths[3],
   ]);
   assert.match(text, /<p>これからのイベントです。<\/p>/);
-  assert.equal(screen(await tab.get(EVENTS)).links[1], `${EVENTS}/ended 終わったイベントを見る`);
+  assert.equal(screen(await tab.get(EVENTS)).links[2], `${EVENTS}/ended 終わったイベントを見る`);
   t.mock.timers.setTime(timeOf(FRIDAY, h(15, 59)).getTime());
   assert.equal((await listed(tab)).length, 3, "開いている最中");
   t.mock.timers.setTime(timeOf(FRIDAY, h(16)).getTime());
@@ -781,16 +785,28 @@ test("ほかの施設のスタッフには、イベントの画面と操作が�
   const id = path.split("/").at(-1) ?? "";
   enter(app, path, 2);
   const [[entry] = []] = rows(app, "eventEntry", "id");
-  const all = () => [rows(app, "event", "name", "canceledAt"), rows(app, "eventEntry", "status"), counts(app)];
+  const run = crypto.randomUUID();
+  app.db
+    .prepare('INSERT INTO "importRun" ("id", "tenantId", "createdAt", "kind") VALUES (?, ?, ?, ?)')
+    .run(run, "t1", new Date().toISOString(), "week");
+  assert.equal((await tab.get(`${EVENTS}/week/${run}`)).status, 200);
+  const all = () => [
+    rows(app, "importRun"),
+    rows(app, "event", "name", "canceledAt"),
+    rows(app, "eventEntry", "status"),
+    counts(app),
+  ];
   const before = all();
-  assert.equal(events.routes.length, 16);
+  assert.equal(events.routes.length, 20);
   for (const { method, path: route } of events.routes) {
     const visit = (who: Tab, tenant: string) => {
-      const url = route.replace(":id", tenant).replace(":eventId", id).replace(":entryId", String(entry));
+      const ids: Record<string, string> = { id: tenant, eventId: id, entryId: String(entry), runId: run };
+      const url = route.replaceAll(/:(\w+)/g, (_, name: string) => ids[name] ?? assert.fail(name));
       return method === "GET" ? who.get(url) : who.post(url, { ...EDIT, visit: "arrived", fee: "0" });
     };
     assert.equal((await visit(other, "t1")).status, 404, route);
-    if (route.includes(":eventId")) assert.equal((await visit(other, "t2")).status, 404, `ほかの施設の ID で ${route}`);
+    if (/:(eventId|runId)/.test(route))
+      assert.equal((await visit(other, "t2")).status, 404, `ほかの施設の ID で ${route}`);
     assert.equal((await visit(app.browser(), "t1")).location, `/staff/login?next=${TOP}`, route);
   }
   assert.deepEqual(list((await other.get("/staff/t/t2/events")).text), []);

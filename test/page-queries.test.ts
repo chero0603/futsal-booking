@@ -69,7 +69,11 @@ test("画面を開いても、認証の API を呼んでも、表の形を確か
         [`${TOP}/stats/away/${DAYS}`]: 6,
       },
     ],
-    ["スタッフのイベント", staff, { [EVENTS]: 6, [`${EVENTS}/recent`]: 6, [`${EVENTS}/ended`]: 6 }],
+    [
+      "スタッフのイベント",
+      staff,
+      { [EVENTS]: 6, [`${EVENTS}/recent`]: 6, [`${EVENTS}/ended`]: 6, [`${EVENTS}/week`]: 9 },
+    ],
     ["代表者", owner, { [`${TOP}/stats/mail`]: 6 }],
     ["サービス管理者", admin, { "/admin": 2, "/admin/tenants": 3 }],
     ["認証の API", guest, { [`/${PASSKEY}`]: 3, [`/staff/${PASSKEY}`]: 3, [`/admin/${PASSKEY}`]: 3 }],

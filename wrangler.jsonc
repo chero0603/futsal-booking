@@ -4,7 +4,15 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
-  "observability": { "enabled": true },
+  // Cloudflare に残すログ。アプリが出すログと、捕まえていない例外だけにする。共有のリンクと店頭の QR の合い言葉が URL のパスに
+  // 入るので、呼び出しごとの自動のログとトレースは残さない。redact_query_string が伏せるのは、クエリだけ（docs/release-check.md
+  // 「1. Workers Logs に残る情報を調べる」）
+  "observability": {
+    "enabled": true,
+    "redact_query_string": true,
+    "logs": { "enabled": true, "invocation_logs": false },
+    "traces": { "enabled": false }
+  },
   // ブラウザ用スクリプト（*.client.js）は文字列として取り込み、Worker から配信する
   "rules": [{ "type": "Text", "globs": ["**/*.client.js"], "fallthrough": false }],
   // 1分ごとに送信待ちのメールとスマホの通知を送り（18時からは前の日のお知らせ、月曜の7時からは週のまとめも。docs/booking.md）、毎日3:23 JSTに、

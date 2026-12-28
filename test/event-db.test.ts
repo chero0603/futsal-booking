@@ -1,5 +1,5 @@
 // イベントと、その申し込みと、キャンセル待ちの読み書き（migrations/0006_event.sql と、src/infra/db/events.ts・entries.ts・
-// waits.ts）。決まりは docs/booking.md「イベントの申し込み」「キャンセル待ち」・docs/booking-staff.md「イベント」。予約・休業と重ならないことは
+// waits.ts）と、1 週間分の複製（src/infra/db/week-copies.ts、migrations/0019_event_import.sql）。決まりは docs/booking.md「イベントの申し込み」「キャンセル待ち」・docs/booking-staff.md「イベント」。予約・休業と重ならないことは
 // test/court-use-db.test.ts
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -685,6 +685,7 @@ test("本人は、コートの予約とイベントの申し込みを、いっ�
   // 申し込み済みか
   assert.deepEqual(await ownBookings.entered("t1", id, taro), {
     id: mine,
+    isOwn: true,
     counts: { general: 2 },
     name: "山田 次郎",
     phone: "09000000001",
@@ -1275,4 +1276,375 @@ test("キャンセル待ちをしている人を、スタッフが足すと、�
   );
   assert.ok(await addByStaff(db, id, { ...NEWCOMER, email: JIRO.email }));
   assert.deepEqual(rows("eventWait"), []);
+});
+
+// ---------- 1 週間分の複製 ----------
+
+const RUN = "11111111-1111-4111-8111-111111111111";
+type Copy = Parameters<ReturnType<typeof facilityDb>["weekCopies"]["add"]>[2][number];
+/** 金曜の week 週後の 19〜21 時に、もとのイベント（from）を C コートに写す、n 番の回 */
+const copyOf = (n: number, from: string, week: number, over: Partial<Copy> = {}): Copy => ({
+  n: `${n}`,
+  id: `copy-${n}`,
+  kind: "event",
+  from,
+  courtIds: ["C"],
+  note: "",
+  ...span(h(19), h(21), addDays(FRIDAY, 7 * week)),
+  ...over,
+});
+/** 金曜の week 週後の 10〜12 時に、A と B を休業にする、n 番の回 */
+const closureOf = (n: number, week: number, over: Partial<Copy> = {}) =>
+  copyOf(n, "", week, {
+    kind: "closure",
+    courtIds: ["A", "B"],
+    note: "清掃",
+    ...span(h(10), h(12), addDays(FRIDAY, 7 * week)),
+    ...over,
+  });
+/** もとのイベント（C コートの、金曜の 19〜21 時）と、複製の読み書き */
+async function setUpWeek(over: Parameters<typeof event>[0] = {}) {
+  const f = facilityDb();
+  const from = (await f.events.add("t1", event(over), STAFF, NOW)) ?? assert.fail();
+  const { weekCopies, rows } = f;
+  return {
+    ...f,
+    from,
+    /** 写して、入った回の番号を返す */
+    add: async (copies: Copy[], { run = RUN, tenantId = "t1" } = {}) =>
+      [...(await weekCopies.add(tenantId, run, copies, STAFF, NOW))].sort(),
+    undo: ({ run = RUN, tenantId = "t1", now = NOW } = {}) => weekCopies.cancel(tenantId, run, STAFF, now),
+    /** 回の、いまの数 */
+    count: async (now = NOW) => {
+      const { events, closures, kept } = (await weekCopies.find("t1", RUN, now)) ?? assert.fail("回が無い");
+      return [events, closures, kept.events, kept.closures];
+    },
+    /** 回を取り消すと、消える数 */
+    gone: async () => Object.values((await weekCopies.find("t1", RUN, NOW))?.gone ?? assert.fail("回が無い")),
+    /** 写した回（もとのほか） */
+    copied: () =>
+      rows("event", "id")
+        .flat()
+        .filter((id) => id !== from),
+    /** 複製と取り消しの記録 */
+    audit: () =>
+      rows("auditLog", "action", "targetType", "targetId", "tenantId", "actorId", "detail").filter(([action]) =>
+        String(action).startsWith("week."),
+      ),
+  };
+}
+/** 休業の行の、番号と面（ID から「回-」を除いたもの） */
+const closuresIn = ({ rows }: Pick<Db, "rows">) =>
+  rows("courtUse", "id", "note").flatMap(([id, note]) => (note === null ? [] : [String(id).replace(`${RUN}-`, "")]));
+
+test("もとの週の、イベント（中止したものも）と、同じ時間と理由でまとめた休業と、取り消していない予約の件数を読む", async () => {
+  const f = await setUpWeek();
+  const [from, to] = [timeOf("2026-12-21", 0), timeOf("2026-12-28", 0)];
+  const at = (date: string, start: number, end: number) => [{ ...span(start, end, date), detail: "" }];
+  const sunday = event({ name: "日曜の夜", courtIds: ["B", "C"], times: at("2026-12-27", h(22), h(24)) });
+  await f.events.add("t1", sunday, STAFF, NOW);
+  await f.events.add("t1", event({ name: "前の週", times: at("2026-12-20", h(22), h(24)) }), STAFF, NOW);
+  await f.events.add("t1", event({ name: "次の週", times: at("2026-12-28", 0, h(1)) }), STAFF, NOW);
+  await f.events.cancel("t1", { id: f.from, version: 1, decidedAt: null }, log(), NOTICE, NOW);
+  const close = (courts: string[], date: string, note: string, start = 0, end = h(24)) =>
+    f.uses.close("t1", courts, { times: [span(start, end, date)], note }, log());
+  await close(["AB"], "2026-12-21", "清掃");
+  await close(["C"], "2026-12-21", "工事");
+  await close(["C"], "2026-12-28", "次の週");
+  await close(["A"], "2026-12-20", "前の週");
+  await f.bookings.add("t1", booking(), log(), noMail);
+  await f.bookings.add("t1", booking(span(h(10), h(12))), log(), noMail);
+  await f.bookings.add("t1", booking(span(h(10), h(12), "2026-12-28")), log(), noMail);
+  const canceled = await f.bookings.add("t1", booking({ ...span(h(14), h(16)), courtId: "B" }), log(), noMail);
+  f.db.prepare(`UPDATE "booking" SET "status" = 'canceled' WHERE "id" = ?`).run(canceled ?? assert.fail());
+
+  const { events, closures, bookings } = await f.weekCopies.source("t1", from, to);
+  assert.deepEqual(
+    events.map(({ name, courtIds, canceled }) => [name, courtIds, canceled]),
+    [
+      ["エンジョイ個サル", ["C"], true],
+      ["日曜の夜", ["B", "C"], false],
+    ],
+  );
+  const [first] = events;
+  assert.deepEqual(
+    [first?.id, first?.startAt, first?.endAt, first?.prices],
+    [f.from, ...Object.values(span(h(19), h(21))), { general: { visitor: 1500, member: 1300 } }],
+  );
+  assert.deepEqual(
+    closures.map(({ note, uses, startAt, endAt }) => [note, Object.values(uses).sort(), startAt, endAt]),
+    [
+      ["工事", ["C"], timeOf("2026-12-21", 0), timeOf("2026-12-22", 0)],
+      ["清掃", ["A", "B"], timeOf("2026-12-21", 0), timeOf("2026-12-22", 0)],
+    ],
+  );
+  const ids = f
+    .rows("courtUse", "id", "note", "startAt")
+    .flatMap(([id, note, at]) => (note === "清掃" && at === timeOf("2026-12-21", 0).toISOString() ? [id] : []));
+  assert.deepEqual(new Set(Object.keys(closures[1]?.uses ?? {})), new Set(ids), "面ごとの行の ID");
+  assert.equal(bookings, 2);
+  assert.deepEqual(await f.weekCopies.source("t2", from, to), { events: [], closures: [], bookings: 0 }, "ほかの施設");
+});
+
+test("1 週間分を写すと、内容と料金が同じで、申し込みが 0 件のイベントができ、コートがふさがる。休業は、理由も写る", async () => {
+  const over = {
+    type: "school",
+    about: "経験者\n向け",
+    level: "expert",
+    ball: true,
+    shoes: true,
+    minimum: null,
+  } as const;
+  const f = await setUpWeek({
+    ...over,
+    prices: { general: { visitor: 1500, member: 1300 }, old: { visitor: 1, member: 0 } },
+  });
+  const moved = { ...span(h(9), h(12), "2027-01-08"), courtIds: ["A", "B"] };
+  assert.deepEqual(await f.add([copyOf(0, f.from, 1), copyOf(3, f.from, 2, moved), closureOf(5, 1)]), ["0", "3", "5"]);
+  const [source, same, other] = await Promise.all(
+    [f.from, "copy-0", "copy-3"].map(async (id) => (await f.events.find("t1", id)) ?? assert.fail()),
+  );
+  const { id: _, startAt, endAt, courtIds, courts, decidedAt, ...content } = source ?? assert.fail();
+  assert.deepEqual([startAt, endAt, courtIds, courts], [...Object.values(span(h(19), h(21))), ["C"], ["C"]]);
+  assert.ok(decidedAt);
+  const { decidedAt: decided, ...copy } = same ?? assert.fail();
+  assert.deepEqual(copy, { ...content, id: "copy-0", ...span(h(19), h(21), "2027-01-01"), courtIds, courts });
+  assert.ok(decided, "最少の人数を決めなければ、はじめから開催が決まっている");
+  assert.deepEqual(
+    [other?.name, other?.startAt, other?.endAt, other?.courts],
+    ["エンジョイ個サル", moved.startAt, moved.endAt, ["A", "B"]],
+  );
+  assert.deepEqual(
+    f.rows("event", "prices", "importId").map(([prices, run]) => [prices, run]),
+    [null, RUN, RUN].map((run) => [f.rows("event", "prices")[0]?.[0], run]),
+    "隠した種類の金額も、もとのまま",
+  );
+  const closed = f.rows("courtUse", "courtId", "startAt", "endAt", "note", "importId").filter(([, , , note]) => note);
+  const { startAt: open, endAt: close } = span(h(10), h(12), "2027-01-01");
+  assert.deepEqual(
+    closed,
+    ["A", "B"].map((court) => [court, open.toISOString(), close.toISOString(), "清掃", RUN]),
+  );
+  assert.deepEqual(await f.count(), [2, 1, 0, 0]);
+});
+
+test("確かめた後に埋まった回だけが残り、ほかは入る。入った回が分かる", async () => {
+  const f = await setUpWeek();
+  const copies = [copyOf(0, f.from, 1), copyOf(1, f.from, 2), closureOf(2, 1), closureOf(3, 2)];
+  beforeBatch(f, '"importRun"', async () => {
+    await f.bookings.add("t1", booking({ ...span(h(20), h(22), "2027-01-08"), courtId: "C" }), log(), noMail);
+    // A だけがふさがると、B も入れない
+    await f.bookings.add("t1", booking({ ...span(h(11), h(13), "2027-01-01"), courtId: "A" }), log(), noMail);
+  });
+  assert.deepEqual(await f.add(copies), ["0", "3"]);
+  assert.deepEqual([f.copied(), closuresIn(f)], [["copy-0"], ["3-A", "3-B"]]);
+  // 重なる相手が分かり、直して送ると、同じ回に入る
+  const { run, own, taken } = await f.weekCopies.look("t1", RUN, copies);
+  assert.deepEqual(run, { canceled: false });
+  assert.deepEqual(
+    own.map(({ key, courtIds, startAt }) => [key, courtIds, startAt]),
+    [
+      ["copy-0", ["C"], copies[0]?.startAt],
+      ["3", ["A", "B"], copies[3]?.startAt],
+    ],
+  );
+  assert.deepEqual(
+    taken.filter(({ n }) => ["1", "2"].includes(n)).map(({ n, what, courtIds }) => [n, what, courtIds]),
+    [
+      ["1", "booking", ["C"]],
+      ["2", "booking", ["A"]],
+    ],
+  );
+  const later = span(h(22), h(23), "2027-01-08");
+  assert.deepEqual(await f.add([copyOf(1, f.from, 2, later), closureOf(2, 1, { courtIds: ["B"] })]), ["1", "2"]);
+  assert.deepEqual(await f.count(), [2, 2, 0, 0]);
+});
+
+test("同じ回を送り直しても、二重に入らず、記録も増えない。間にスタッフが動かした回も同じ", async () => {
+  const f = await setUpWeek();
+  const copies = [copyOf(0, f.from, 1), copyOf(1, f.from, 2), closureOf(2, 1), closureOf(3, 1, { courtIds: ["C"] })];
+  await f.add(copies);
+  const change = (await f.events.find("t1", "copy-1")) ?? assert.fail();
+  const moved = { ...change, ...span(h(8), h(9), "2027-01-20") };
+  assert.equal(await f.events.change("t1", { id: "copy-1", version: 1 }, moved, log(), null, NOW), "changed");
+  // 2 面の休業の 1 面と、1 面だけの休業。元の時間は、後のほうだけ空く
+  for (const id of ["2-A", "3-C"]) {
+    const closure = (await f.uses.closure("t1", `${RUN}-${id}`)) ?? assert.fail();
+    await f.uses.move("t1", closure, { ...closure, ...span(h(6), h(7), "2027-01-01") }, log());
+  }
+  const before = [f.rows("event"), f.taken(), f.audit(), f.rows("auditLog").length];
+  assert.deepEqual(await f.add(copies), []);
+  assert.deepEqual([f.rows("event"), f.taken(), f.audit(), f.rows("auditLog").length], before);
+  // 入っている回に、まだの回が混ざっていれば、まだの回だけが入る
+  assert.deepEqual(await f.add([...copies, copyOf(4, f.from, 3), closureOf(5, 3)]), ["4", "5"]);
+});
+
+test("残った休業だけを送り直しても、先に入った休業と取り違えない", async () => {
+  const f = await setUpWeek();
+  const ten = closureOf(10, 3);
+  await f.bookings.add("t1", booking({ ...span(h(10), h(12), "2027-01-08"), courtId: "A" }), log(), noMail);
+  assert.deepEqual(await f.add([closureOf(0, 1), closureOf(1, 2), ten]), ["0", "10"]);
+  // 1 番は、10 番とは別の回
+  assert.deepEqual(await f.add([closureOf(1, 2, { courtIds: ["B"] })]), ["1"]);
+  assert.deepEqual(closuresIn(f), ["0-A", "0-B", "10-A", "10-B", "1-B"]);
+  const { own } = await f.weekCopies.look("t1", RUN, []);
+  assert.deepEqual(Object.fromEntries(own.map(({ key, courtIds }) => [key, courtIds])), {
+    0: ["A", "B"],
+    1: ["B"],
+    10: ["A", "B"],
+  });
+});
+
+test("見ている間に中止したイベントは、写さない", async () => {
+  const f = await setUpWeek();
+  beforeBatch(f, '"importRun"', () =>
+    f.events.cancel("t1", { id: f.from, version: 1, decidedAt: null }, log(), NOTICE, NOW),
+  );
+  assert.deepEqual(await f.add([copyOf(0, f.from, 1), copyOf(1, "none", 2)]), []);
+  assert.deepEqual([f.copied(), f.taken()], [[], []]);
+});
+
+test("一覧の中の重なりが混ざったまま渡されたら、1 つも入らない", async () => {
+  const f = await setUpWeek();
+  const before = f.taken();
+  assert.deepEqual(await f.add([closureOf(2, 1), copyOf(0, f.from, 1), copyOf(1, f.from, 1)]), []);
+  assert.deepEqual([f.copied(), f.taken(), f.audit(), f.rows("importRun")], [[], before, [], []]);
+});
+
+test("まとめて取り消すと、作った回が消えて、コートが空く。申し込み（取り消したものも）かキャンセル待ちが入った回、直した回、終わった回、中止した回は残る", async () => {
+  const f = await setUpWeek();
+  const untouched = [copyOf(0, f.from, 1), copyOf(1, f.from, 2)];
+  const early = copyOf(7, f.from, 0, span(h(8), h(10), "2026-12-24"));
+  await f.add([...untouched, ...[2, 3, 4, 5, 6].map((n) => copyOf(n, f.from, n + 1)), early]);
+  fill(f.db, "copy-2", 1);
+  fill(f.db, "copy-3", 1, "canceled");
+  f.db.exec(`INSERT INTO "customer" ("id", "tenantId", "phone", "name", "createdAt") VALUES ('w', 't1', '1', '待つ人', '');
+    INSERT INTO "eventWait" ("tenantId", "eventId", "customerId", "counts", "createdAt") VALUES ('t1', 'copy-4', 'w', '{}', '')`);
+  const change = (await f.events.find("t1", "copy-5")) ?? assert.fail();
+  await f.events.change("t1", { id: "copy-5", version: 1 }, { ...change, about: "直した" }, log(), null, NOW);
+  await f.events.cancel("t1", { id: "copy-6", version: 1, decidedAt: null }, log(), NOTICE, NOW);
+  // もう終わった回（7 番）は、終わった時刻に取り消しても残る
+  const now = timeOf("2026-12-24", h(10));
+  assert.deepEqual(await f.count(), [7, 0, 4, 0], "まだ終わっていない");
+  assert.deepEqual(await f.count(now), [7, 0, 5, 0]);
+  await f.undo({ now });
+  assert.deepEqual(f.copied(), ["copy-2", "copy-3", "copy-4", "copy-5", "copy-6", "copy-7"]);
+  const found = (await f.weekCopies.find("t1", RUN, now)) ?? assert.fail();
+  assert.deepEqual([found.canceled, found.events], [true, 5], "中止した回は、数に入れない");
+  assert.equal(f.rows("courtUse").length, 1 + 5, "もとの回と、残った回だけがふさぐ");
+  // 空いた所には、また入れられる
+  assert.deepEqual(await f.add([copyOf(0, f.from, 1, { id: "again" })], { run: "r2" }), ["0"]);
+});
+
+test("取り消す直前に申し込みが入った回は、残る", async () => {
+  const f = await setUpWeek();
+  await f.add([copyOf(0, f.from, 1), copyOf(1, f.from, 2)]);
+  beforeBatch(f, '"importRun"', () => fill(f.db, "copy-1", 1));
+  await f.undo();
+  assert.deepEqual([f.copied(), f.rows("eventEntry").length], [["copy-1"], 1]);
+});
+
+test("休業も、まとめて取り消せる（休業だけの回も）。直した休業は残り、同じ時間のほかの面は消える", async () => {
+  const f = await setUpWeek();
+  await f.add([closureOf(0, 1), closureOf(1, 2), closureOf(2, 3)]);
+  const closure = (await f.uses.closure("t1", `${RUN}-1-A`)) ?? assert.fail();
+  assert.equal(await f.uses.move("t1", closure, { ...closure, note: "工事" }, log()), "changed");
+  assert.deepEqual(await f.count(), [0, 3, 0, 1]);
+  assert.deepEqual(await f.gone(), [0, 3], "1 面だけを直した休業も、残りの面は消える");
+  await f.undo();
+  assert.deepEqual(closuresIn(f), ["1-A"]);
+  assert.deepEqual(
+    [await f.count(), await f.gone()],
+    [
+      [0, 1, 0, 1],
+      [0, 0],
+    ],
+  );
+});
+
+test("もう一度取り消しても、残した回は消えず、記録も増えない。取り消した回には、後から入らない", async () => {
+  const f = await setUpWeek();
+  await f.add([copyOf(0, f.from, 1), copyOf(1, f.from, 2), closureOf(2, 1)]);
+  fill(f.db, "copy-0", 1, "canceled");
+  await f.undo();
+  f.db.exec('DELETE FROM "eventEntry"');
+  const before = [f.copied(), f.taken(), f.audit()];
+  await f.undo({ now: timeOf("2026-12-23", h(13)) });
+  assert.deepEqual(await f.add([copyOf(1, f.from, 2), closureOf(2, 1)]), []);
+  assert.deepEqual([f.copied(), f.taken(), f.audit()], before);
+  assert.deepEqual([before[0], (await f.weekCopies.look("t1", RUN, [])).run], [["copy-0"], { canceled: true }]);
+});
+
+test("ほかの施設の回は、見えず、足せず、取り消せない。ほかの施設のイベントは、もとにできない", async () => {
+  const f = await setUpWeek();
+  await f.add([copyOf(0, f.from, 1), closureOf(1, 1)]);
+  const other = { tenantId: "t2" };
+  const before = [f.copied(), f.taken()];
+  const z = { courtIds: ["Z"], id: "z" };
+  assert.deepEqual(await f.add([copyOf(5, f.from, 3, z)], { ...other, run: "r2" }), [], "ほかの施設のイベントから");
+  assert.deepEqual(await f.add([closureOf(6, 3, { courtIds: ["Z"] })], other), [], "ほかの施設の回に");
+  await f.undo(other);
+  assert.deepEqual([f.copied(), f.taken()], before);
+  assert.deepEqual(await f.weekCopies.look("t2", RUN, []), { run: null, own: [], taken: [] });
+  assert.equal(await f.weekCopies.find("t2", RUN, NOW), null);
+  assert.deepEqual(
+    (await f.weekCopies.list("t2")).map(({ id }) => id),
+    ["r2"],
+  );
+  assert.deepEqual((await f.weekCopies.find("t1", RUN, NOW))?.canceled, false);
+});
+
+test("これまでの複製は、新しい順に 20 回。入っている数と、取り消したかが分かる", async () => {
+  const f = await setUpWeek();
+  await f.add([copyOf(0, f.from, 1), copyOf(1, f.from, 2), closureOf(2, 1)]);
+  await f.events.cancel("t1", { id: "copy-1", version: 1, decidedAt: null }, log(), NOTICE, NOW);
+  const later = (minute: number) => new Date(NOW.getTime() + minute * 60_000);
+  const add = f.db.prepare(
+    `INSERT INTO "importRun" ("id", "tenantId", "createdAt", "canceledAt", "kind") VALUES (?, 't1', ?, ?, ?)`,
+  );
+  for (const n of [1, 2]) add.run(`r${n}`, later(n).toISOString(), n === 2 ? "x" : null, "week");
+  add.run("import", later(9).toISOString(), null, "closures");
+  assert.deepEqual(await f.weekCopies.list("t1"), [
+    { id: "r2", createdAt: later(2), canceled: true, events: 0, closures: 0 },
+    { id: "r1", createdAt: later(1), canceled: false, events: 0, closures: 0 },
+    { id: RUN, createdAt: NOW, canceled: false, events: 1, closures: 1 },
+  ]);
+  for (let n = 3; n < 30; n++) add.run(`r${n}`, later(n).toISOString(), null, "week");
+  const list = await f.weekCopies.list("t1");
+  assert.deepEqual([list.length, list[0]?.id, list.at(-1)?.id], [20, "r29", "r10"]);
+  assert.equal(await f.weekCopies.find("t1", "import", NOW), null, "取り込みの回は、開けない");
+  assert.equal((await f.weekCopies.look("t1", "import", [])).run, null);
+});
+
+test("申し込みとキャンセル待ちのあるイベントを写しても、申し込んだ人は写らず、もとの回は変わらない。複製しても、取り消しても、メールは 1 通も入らない", async () => {
+  const db = await setUpFull();
+  await wait(db, db.id, JIRO);
+  const before = ["event", "eventEntry", "eventWait", "mailOutbox"].map((table) => db.rows(table));
+  await db.weekCopies.add("t1", RUN, [copyOf(0, db.id, 1), closureOf(1, 1)], STAFF, NOW);
+  const copy = (await db.events.find("t1", "copy-0")) ?? assert.fail();
+  assert.deepEqual([copy.entered, copy.hasEntries, copy.waiting, copy.version], [0, false, 0, 1]);
+  await db.weekCopies.cancel("t1", RUN, STAFF, NOW);
+  assert.deepEqual(
+    ["event", "eventEntry", "eventWait", "mailOutbox"].map((table) => db.rows(table)),
+    before,
+  );
+});
+
+test("複製と取り消しの記録は、件数とスタッフだけで、名前と理由を残さない", async () => {
+  const f = await setUpWeek();
+  await f.add([copyOf(0, f.from, 1), copyOf(1, f.from, 2), copyOf(2, f.from, 3), closureOf(3, 1), closureOf(4, 2)]);
+  fill(f.db, "copy-0", 1);
+  const closure = (await f.uses.closure("t1", `${RUN}-3-B`)) ?? assert.fail();
+  await f.uses.move("t1", closure, { ...closure, note: "工事" }, log());
+  await f.undo();
+  const line = (action: string, detail: string) => [action, "weekCopy", RUN, "t1", "s1", detail];
+  assert.deepEqual(f.audit(), [
+    line("week.copy", "イベント 3 回"),
+    line("week.copy", "休業 4 面"),
+    line("week.cancel_copy", "イベント 2 回・休業 3 面を消し、イベント 1 回・休業 1 面を残した"),
+  ]);
+  // イベントを 1 つずつ作った記録は、残さない
+  assert.equal(f.rows("auditLog", "action").filter(([action]) => action === "event.create").length, 1);
+  await f.add([copyOf(0, f.from, 5, { id: "only" })], { run: "r2" });
+  assert.deepEqual(f.audit().slice(3), [["week.copy", "weekCopy", "r2", "t1", "s1", "イベント 1 回"]]);
 });

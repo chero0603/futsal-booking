@@ -1,9 +1,9 @@
 // イベントの日時とコートの欄と、その確かめ（docs/booking-staff.md「イベント」）。作る画面（new.ts）と直す画面（routes.ts）で、同じものを使う
 import { clock } from "../../domain/court-rate.ts";
 import { timeError, timesOpen, unavailable } from "../../domain/event.ts";
-import { addDays, dateOf, minutesOf } from "../../domain/jst.ts";
+import { addDays, dateOf } from "../../domain/jst.ts";
 import { LEDGER_DAYS, ledgerCourts, staffRules } from "../../domain/ledger.ts";
-import { fullDate } from "../../domain/schedule.ts";
+import { fullDate, whenOf } from "../../domain/schedule.ts";
 import type { C } from "../../http/context.ts";
 import type { Event } from "../../http/events.ts";
 import { errorOn, type FieldError } from "../../http/fields.ts";
@@ -17,30 +17,29 @@ const COURT = "court-";
 const fieldOf = (courtId: string) => `${COURT}${courtId}`;
 
 /** 選べる面（1 面のコート）と時刻。courts は、台帳の行のコート（つなげて貸すコートも入る） */
-function placeFor(o: OpenedFacility) {
+export function placeFor(o: OpenedFacility) {
   const kinds = shownKinds(o);
   const courts = ledgerCourts(o.facility.courts, kinds, []);
   const surfaces = courts.filter(({ parts }) => !parts);
   return { kinds, courts, surfaces, times: timesOpen(courts, o.facility.step) };
 }
 
-/** イベントの日付と、はじまりとおわり（0 時からの分） */
-function whenOf({ startAt, endAt }: Event) {
-  const date = dateOf(startAt);
-  return { date, start: minutesOf(date, startAt), end: minutesOf(date, endAt) };
+/** 直すイベント（own）のはじまりとおわりのうち、もう選べない時刻（時刻の刻みか、営業時間を変えたとき） */
+function goneTimes(times: number[], own?: Event) {
+  if (!own) return [];
+  const { start, end } = whenOf(own);
+  return [start, end].filter((at) => !times.includes(at));
 }
 
 /** 欄の選択肢。直すイベント（own）がいま使っている時刻とコートは、もう選べないもの（隠したコートなど）でも出す */
 export function placeChoices(o: OpenedFacility, own?: Event) {
   const { surfaces, times } = placeFor(o);
-  const { start, end } = own ? whenOf(own) : {};
   const today = dateOf(new Date());
   const isUsable = (courtId: string) => surfaces.some(({ id }) => id === courtId);
   return {
     min: today,
     max: addDays(today, LEDGER_DAYS),
-    times: [...new Set([...times, start, end])]
-      .filter((at) => at !== undefined)
+    times: [...times, ...goneTimes(times, own)]
       .sort((a, b) => a - b)
       .map((at) => ({ value: String(at), label: clock(at) })),
     courts: o.facility.courts
@@ -63,10 +62,10 @@ export function placeValues(event: Event, moved: Partial<NonNullable<ReturnType<
   };
 }
 
-/** 送られた日時とコートを確かめる。誤りは、画面の順に並べる */
-export function readPlace(o: OpenedFacility, sent: Values, now: Date) {
+/** 送られた日時とコートを確かめる。誤りは、画面の順に並べる。own は、直すイベント */
+export function readPlace(o: OpenedFacility, sent: Values, now: Date, own?: Event) {
   const { surfaces, times } = placeFor(o);
-  const when = checkValues(whenForm(times), sent);
+  const when = checkValues(whenForm(times, goneTimes(times, own)), sent);
   const chosen = surfaces.filter(({ id }) => sent[fieldOf(id)]);
   const isCourtGone = isGone(
     sent,
@@ -91,7 +90,7 @@ export function readMove(o: OpenedFacility, event: Event, sent: Values, now: Dat
   const isMoved = ["date", "start", "end", ...courts].some((name) => (sent[name] ?? "") !== (own[name] ?? ""));
   if (sent["date"] === undefined || !isMoved) return null;
   // 直す画面には、毎週くり返す欄が無い
-  return readPlace(o, { ...sent, weeks: "1" }, now);
+  return readPlace(o, { ...sent, weeks: "1" }, now, event);
 }
 
 /** dates のうち、コートに入れられない日と、そのわけの文。動かすイベント（own）が、いまふさいでいる所は、空きと数える */

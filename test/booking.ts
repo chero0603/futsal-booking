@@ -18,6 +18,7 @@ import { statsStore } from "../src/infra/db/stats.ts";
 import { statsDetailStore } from "../src/infra/db/stats-details.ts";
 import { visitStore } from "../src/infra/db/visits.ts";
 import { waitStore } from "../src/infra/db/waits.ts";
+import { weekCopyStore } from "../src/infra/db/week-copies.ts";
 import { memoryD1, rowsOf } from "./d1.ts";
 
 export const FRIDAY = "2026-12-25";
@@ -143,5 +144,6 @@ export function facilityDb() {
     stats: statsStore(binding),
     statsDetails: statsDetailStore(binding),
     visits: visitStore(binding),
+    weekCopies: weekCopyStore(binding),
   };
 }

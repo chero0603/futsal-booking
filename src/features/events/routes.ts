@@ -1,4 +1,5 @@
-// スタッフが、イベントを見る・直す・中止する（docs/booking-staff.md「イベント」）。外部スタッフは、見るだけ。作る・複製する所は new.ts
+// スタッフが、イベントを見る・直す・中止する（docs/booking-staff.md「イベント」）。外部スタッフは、見るだけ。作る・複製する所は new.ts、1 週間分を
+// まとめて複製する所は week.ts
 import { Hono } from "hono";
 import { eventCanceledMail } from "../../domain/booking-mail.ts";
 import { priceLines } from "../../domain/court-rate.ts";
@@ -24,8 +25,11 @@ import { newEvent } from "./new.ts";
 import { type Placed, placeChoices, placeValues, readMove, refusalsOf } from "./place.ts";
 import { openedOf, peopleOf, roster } from "./roster.ts";
 import { editBody, eventBody } from "./views.ts";
+import { weekCopy } from "./week.ts";
 
 export const events = new Hono<AppEnv>();
+// week のパスは、1 つのイベント（EVENT）のパスの形にも当たるので、先に置く
+events.route("/", weekCopy);
 events.route("/", newEvent);
 events.route("/", newEntry);
 events.route("/", roster);
@@ -66,7 +70,9 @@ events.get(
     const found = await c.var.store.events.between(o.tenant.id, now, lastTime(now));
     const top = `/staff/t/${o.tenant.id}`;
     const body = eventsBody({
-      links: isInsider(o.role) ? { create: `${top}/events/recent`, ended: `${top}/events/ended` } : null,
+      links: isInsider(o.role)
+        ? { create: `${top}/events/recent`, week: `${top}/events/week`, ended: `${top}/events/ended` }
+        : null,
       ledger: `${top}/schedule`,
       notice: noticeOf(c),
       rows: found.map((event) => rowOf(o, event, now)),

@@ -1333,6 +1333,17 @@ test("違う種類の回としては、足せず、取り消せない", async ()
   );
 });
 
+test("1 週間分の複製は、取り込みの一覧に出ず、取り込みとしては、開けず、足せず、取り消せない", async () => {
+  const f = openUses();
+  const copy = { id: "e1", kind: "closure" as const, from: "u1" };
+  await f.weekCopies.add("t1", RUN, [{ ...copy, ...closed(2, { courtIds: ["C"] }) }], STAFF);
+  const before = [f.used(), f.rows("importRun", "id", "kind", "canceledAt"), f.audit()];
+  assert.deepEqual([await f.imports.list("t1"), await f.imports.find("t1", RUN)], [[], null]);
+  assert.deepEqual(await f.shut([closed(3, { courtIds: ["B"] })]), []);
+  await f.undo("closures");
+  assert.deepEqual([f.used(), f.rows("importRun", "id", "kind", "canceledAt"), f.audit()], before);
+});
+
 test("取り消した回には、遅れて届いた予約も休業も入らない。ほかの施設の回は、見えず、足せず、取り消せない", async () => {
   const f = openUses();
   for (const kind of ["bookings", "closures"] as const) await f.undo(kind, { run: kind });

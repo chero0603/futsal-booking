@@ -1,5 +1,5 @@
 // 確認コードの送信（src/usecases/send-code.ts）を画面から呼ぶ。
-// 送信は c.var.auth.sendCode を通し、送れなかったときに例外が usecases に届くようにする（src/infra/auth.ts）
+// 送る関数は、送り終わるまで待ち、送れなければ例外にする（src/infra/auth.ts・src/infra/mail.ts）
 import type { ActorType } from "../domain/audit.ts";
 import { signUpTakenMail } from "../domain/mail.ts";
 import { limitKeyIp } from "../domain/throttle.ts";
@@ -38,21 +38,11 @@ const evenly = (c: C, send: () => Promise<unknown>) =>
 
 /** ログイン・本人確認のコードをメールで送る。登録の有無にかかわらず同じ応答になる（未登録なら、コードを確かめたあと新規登録へ進む） */
 export const sendLoginCode = (c: C, email: string, to: Destination) =>
-  sendCodeTo(c, email, to, () =>
-    evenly(c, () =>
-      c.var.auth.sendCode(() =>
-        c.var.auth.api.sendVerificationOTP({ body: { email, type: "sign-in" }, headers: c.req.raw.headers }),
-      ),
-    ),
-  );
+  sendCodeTo(c, email, to, () => evenly(c, () => c.var.auth.sendLoginCode(email)));
 
-/** メールアドレスの登録・変更のコードを、新しいアドレスに送る。ほかの会員が使っているアドレスでも同じ応答（コードは送られない） */
-export const sendChangeCode = (c: C, newEmail: string, to: Destination) =>
-  sendCodeTo(c, newEmail, to, () =>
-    c.var.auth.sendCode(() =>
-      c.var.auth.api.requestEmailChangeEmailOTP({ body: { newEmail }, headers: c.req.raw.headers }),
-    ),
-  );
+/** 会員 user のメールアドレスの登録・変更のコードを、新しいアドレスに送る。ほかの会員が使っているアドレスでも同じ応答（コードは送られない） */
+export const sendChangeCode = (c: C, user: { id: string; email: string }, newEmail: string, to: Destination) =>
+  sendCodeTo(c, newEmail, to, () => c.var.auth.sendChangeCode(user, newEmail));
 
 /** 送らないコードの種類（sendSignUpTakenNotice で作り、新規登録の確かめの画面で確かめる） */
 export const NOTICE_OTP_TYPE = "email-verification";
@@ -66,7 +56,7 @@ export const NOTICE_OTP_TYPE = "email-verification";
 export const sendSignUpTakenNotice = (c: C, email: string, provider: "LINE" | "Google", to: Destination) =>
   sendCodeTo(c, email, to, () =>
     evenly(c, async () => {
-      await c.var.auth.api.createVerificationOTP({ body: { email, type: NOTICE_OTP_TYPE } });
+      await c.var.store.codes.issue(NOTICE_OTP_TYPE, email);
       await c.var.sendCodeMail(signUpTakenMail(c.env.config, email, provider));
     }),
   );

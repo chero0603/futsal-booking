@@ -89,18 +89,19 @@ const backOf = ({ facility, asked }: Opened) => ({ href: dayPath(facility, asked
 
 /**
  * 枠が取れなかったとき。同じ枠に本人の予約があれば（二重に送られたか、確定の後で前の画面に戻った）、それを見せる。後から送られた
- * 内容が違うか、前に使っていた人の画面から送られたものなら、反映していないことも知らせる。アプリの画面には、チーム名を表に出すかの欄が
- * 無いので、それは比べない。無ければ、取れなかったわけを知らせる
+ * 内容が違うか、前に使っていた人の画面から送られたものなら、反映していないことも知らせる。スタッフが入れたか直した予約（isOwn でない）では、
+ * 内容が同じでも違っても、いつも知らせる（docs/booking.md「ネットの予約」）。アプリの画面には、チーム名を表に出すかの欄が無いので、それは
+ * 比べない。無ければ、取れなかったわけを知らせる
  */
 async function lost(c: C, o: Opened, who: Applicant, error: "taken" | "closed" | "full", sent?: Sent) {
   const { facility, court, asked } = o;
   const slot = { courtId: court.id, ...spanOf(asked) };
   const twin = await c.var.store.ownBookings.twin(facility.tenantId, slot, who);
   if (twin) {
-    const { id, ...content } = twin;
+    const { id, isOwn, ...content } = twin;
     const chosen = inApp(c) && { showName: content.showName };
     const v: Record<string, unknown> = { ...(sent?.ok && { ...sent.data, ...chosen }), kind: asked.kind };
-    const isSame = sent ? Object.entries(content).every(([key, value]) => v[key] === value) : !who.switched;
+    const isSame = sent ? isOwn && Object.entries(content).every(([key, value]) => v[key] === value) : !who.switched;
     return c.redirect(bookedPath(facility, id, isSame));
   }
   return error === "full"

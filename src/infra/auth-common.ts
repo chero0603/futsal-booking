@@ -39,7 +39,7 @@ export const commonOptions = (
       database: { validateSchema: false },
       useSecureCookies: config.secure,
       ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
-      // 送信などを待たずに応答する（会員の確認コードの送信は、画面が auth.ts の sendCode で終わりを待つ）
+      // 送信などを待たずに応答する（会員の確認コードの送信は、画面が auth.ts の sendLoginCode・sendChangeCode で終わりを待つ）
       backgroundTasks: { handler: (task: Promise<unknown>) => executionCtx.waitUntil(task) },
     },
   }) satisfies BetterAuthOptions;

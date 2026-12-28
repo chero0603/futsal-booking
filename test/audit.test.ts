@@ -67,6 +67,8 @@ test("操作ごとに、画面での呼び名と対象の種類を決める（�
       ["event.create", "イベントを作成", "event"],
       ["event.change", "イベントを変更", "event"],
       ["event.cancel", "イベントを中止", "event"],
+      ["week.copy", "1 週間分を複製", "weekCopy"],
+      ["week.cancel_copy", "1 週間分の複製を取り消し", "weekCopy"],
       ["event.wait", "キャンセル待ちに登録", "event"],
       ["event.stop_waiting", "キャンセル待ちをやめる", "event"],
       ["entry.create", "イベントに申し込む", "entry"],
@@ -172,8 +174,19 @@ test("施設の画面では、サービス管理者は「運営」とだけ、�
   assert.equal(shownActor("staff", ""), "（名前の分からないスタッフ）", "名前を入れていない");
 });
 
-test("施設の画面では、対象を呼び名か名前で出し、予約・イベント・申し込み・お客さんは、その画面を開ける", () => {
-  const types = ["admin", "tenant", "invitation", "staff", "member", "booking", "event", "entry", "customer"] as const;
+test("施設の画面では、対象を呼び名か名前で出し、予約・イベント・申し込み・お客さん・1 週間分の複製は、その画面を開ける", () => {
+  const types = [
+    "admin",
+    "tenant",
+    "invitation",
+    "staff",
+    "member",
+    "booking",
+    "event",
+    "entry",
+    "customer",
+    "weekCopy",
+  ] as const;
   assert.deepEqual(
     types.map((type) => shownTarget(type, "x1", null, null)),
     [
@@ -186,10 +199,13 @@ test("施設の画面では、対象を呼び名か名前で出し、予約・�
       { text: "イベント", path: "/events/x1" },
       { text: "イベントの申し込み", path: "/events/x1" },
       { text: "お客さん", path: "/customers/x1" },
+      { text: "1 週間分の複製", path: "/events/week/x1" },
     ],
   );
   assert.deepEqual(shownTarget("staff", "s1", "鈴木 健", null), { text: "鈴木 健", path: null });
   assert.deepEqual(shownTarget("invitation", "i1", "鈴木 健", "admin"), { text: "鈴木 健（管理者）", path: null });
   assert.deepEqual(shownTarget("invitation", "i1", null, "member"), { text: "招待（担当者）", path: null });
+  assert.deepEqual(shownTarget("customer", "x1", null, null, "left"), { text: "退会したお客さん", path: null });
+  assert.deepEqual(shownTarget("customer", "x1", null, null, "gone"), { text: "お客さん", path: null });
   assert.deepEqual([...types, "unknown", ""].filter(isTargetType), [...types], "知らない種類は受け付けない");
 });

@@ -10,7 +10,7 @@ export const LEDGER_CSS = `
 .panel dl{margin-top:var(--s4)}
 .panel dd{margin-bottom:var(--s2)}
 .panel details{margin-top:var(--s4);border-top:1px solid var(--line)}
-.panel summary{display:flex;align-items:center;min-height:var(--tap);font-weight:700;text-decoration:underline;cursor:pointer}
+.panel summary,.rows summary{display:flex;align-items:center;min-height:var(--tap);font-weight:700;text-decoration:underline;cursor:pointer}
 .panel summary+*,.panel summary+.stack{margin-top:0}
 .panel select{width:100%}
 .panel .pair{flex-wrap:wrap}
