@@ -132,7 +132,7 @@ export const editBody = (
       action: string;
       back: string;
       /** いまの日時と、種類・コート */
-      when: string;
+      when: Html;
       place: string;
       choices: PlaceChoices | null;
       version: string;
@@ -261,7 +261,7 @@ export const cancelEntryBody = (
   v: Parameters<typeof feeForm>[0] & {
     name: string;
     event: string;
-    when: string;
+    when: Html;
     people: string;
     price: string;
     error: string | null;
@@ -275,7 +275,7 @@ ${feeForm(v)}
 <a class="btn btn-plain" href="${v.back}">やめる</a>`;
 
 /** 申し込みを足す画面の上に出す、イベントの名前・日時・申し込みの数。action は、送る先 */
-type Head = { event: string; when: string; count: string; action: string; back: string };
+type Head = { event: string; when: Html; count: string; action: string; back: string };
 const headLines = ({ event, when, count }: Head) => html`<p>${event}<br>${when}<br>申し込み ${count}</p>`;
 
 /** だれの申し込みかを選ぶ。text は、さがした文字、first は、はじめてのお客さんの欄 */

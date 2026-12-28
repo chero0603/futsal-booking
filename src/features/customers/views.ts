@@ -144,16 +144,16 @@ type BookingRow = {
   day: string;
   hours: string;
   /** コートか、イベントの名前と人数 */
-  what: string;
+  what: Html | string;
   price: string;
   /** 受付済み・取り消しなど。無ければ空 */
-  state: string;
+  state: Html | string;
   teamName: string;
   memo: string;
 };
 const bookingRow = (b: BookingRow) => html`<li><div>
 <a href="${b.href}"><strong>${b.day} <span class="keep">${b.hours}</span></strong></a><br>
-${b.what}　${b.price}${b.state ? html`<br>${b.state}` : ""}${b.teamName ? html`<br><small>チーム</small> ${b.teamName}` : ""}${
+${b.what}　<span class="keep">${b.price}</span>${b.state ? html`<br>${b.state}` : ""}${b.teamName ? html`<br><small>チーム</small> ${b.teamName}` : ""}${
   b.memo ? html`<br><small>メモ</small> <span class="lines">${b.memo}</span>` : ""
 }</div></li>`;
 
@@ -194,7 +194,7 @@ export const customerBody = (
   },
 ): Html => html`
 <h1>${v.name}</h1>
-<p>${v.summary.map((text, i) => html`<span class="keep">${text}${i < v.summary.length - 1 ? "・" : ""}</span>`)}</p>
+<p>${v.summary.map((text, i) => html`<span class="unit">${text}${i < v.summary.length - 1 ? "・" : ""}</span>`)}</p>
 ${alert(v.notice, "info")}
 ${cautionBand(v.caution)}
 <div class="actions"><a class="btn btn-small btn-main" href="${v.book}">予約を入れる</a>${v.phone ? html`<a class="btn btn-small" href="${telHref(v.phone)}">電話をかける</a>` : ""}</div>

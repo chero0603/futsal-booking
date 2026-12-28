@@ -28,7 +28,7 @@ export function scopeField({ values, errors }: Filled, { after, canMove }: Scope
 }
 
 /** 1 回の、日時とコートと、その下に書く文 */
-type Row = { title: string; notes: string[] };
+type Row = { title: Html; notes: (string | Html[])[] };
 const row = ({ title, notes }: Row) =>
   html`<li><div>${title}${notes.map((note) => html`<br><span class="sub">${note}</span>`)}</div></li>`;
 const rowsOf = (heading: string, list: Row[]) =>

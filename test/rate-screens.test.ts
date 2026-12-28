@@ -5,6 +5,7 @@ import { test, type TestContext } from "node:test";
 import { z } from "zod";
 import type { App } from "./app.ts";
 import { addTenant, screen, signedInStaff, type Tab } from "./flows.ts";
+import { joined } from "./ledger.ts";
 import { rateStore } from "../src/infra/db/rates.ts";
 
 const h = (hour: number, minute = 0) => hour * 60 + minute;
@@ -216,7 +217,7 @@ test("料金の画面に、定休日になる曜日と、祝日が休みにな�
   );
   app.db.prepare('UPDATE "courtRate" SET "prices" = ? WHERE "days" = ?').run('{"s":{"visitor":1,"member":1}}', "[8]");
   assert.deepEqual(await notes(), [holidays]);
-  assert.match((await tab.get(path)).text, /学生（隠しています）：ビジター 1円、メンバー 1円/);
+  assert.match(joined((await tab.get(path)).text), /学生（隠しています）：ビジター 1円、メンバー 1円/);
   assert.doesNotMatch((await tab.get(path)).text, /price-s-visitor/, "隠した種類の欄は出さない");
   await tab.post(path, { ...form("1", h(17), h(18)), "price-s-visitor": "500" });
   const added = `[1] 1020 1080 {"general":{"visitor":8000,"member":8000}}`;

@@ -13,7 +13,7 @@ const calls = (people: Person[]) => callsView("メールアドレスが無いの
  */
 export const writeBody = (v: {
   event: string;
-  when: string;
+  when: Html;
   lines: string[];
   form: (Filled & { action: string }) | null;
   calls: Person[];

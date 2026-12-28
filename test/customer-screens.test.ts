@@ -1635,8 +1635,8 @@ test("2 人を見比べて、残す名前・電話番号・メールアドレス
   assert.equal(status, 200);
   assert.equal(screen(first).title, "お客さんをまとめる", "題名に名前を出さない");
   assert.deepEqual(cards(text), [
-    "1 人目： 山田 太郎 様 来店 1 回・ 最後は 2026年12月10日・ 来なかった 0 回・ 予約と申し込み 1 件 電話番号 09000000001 メールアドレス a@example.jp メンバーの期限 なし メモ 角を好む 「A」がよい 注意 遅刻",
-    "2 人目： ヤマダ 様 来店 0 回・ 来なかった 1 回・ 予約と申し込み 1 件 電話番号 09000000001 メールアドレス b@example.jp メンバーの期限 2027年3月31日 メモ 領収書 注意 大声",
+    "1 人目： 山田 太郎 様 来店 1 回・最後は 2026年12月10日・来なかった 0 回・予約と申し込み 1 件 電話番号 09000000001 メールアドレス a@example.jp メンバーの期限 なし メモ 角を好む 「A」がよい 注意 遅刻",
+    "2 人目： ヤマダ 様 来店 0 回・来なかった 1 回・予約と申し込み 1 件 電話番号 09000000001 メールアドレス b@example.jp メンバーの期限 2027年3月31日 メモ 領収書 注意 大声",
   ]);
   assert.deepEqual(legends(text), ["名前", "メールアドレス", "メンバーの期限", "メモ"]);
   const { seen, ...picked } = picksOf(text, path);
@@ -1728,7 +1728,7 @@ test("片方が会員なら、予約がその会員の画面に出るように�
   assert.match((await member.get("/reservations")).text, /予約はありません/);
   const { text } = await tab.get(comparing("a", "b"));
   assert.deepEqual(legends(text), []);
-  assert.match(cards(text)[1] ?? "", /^2 人目： 山田 様 会員登録あり・ 来店 0 回/);
+  assert.match(cards(text)[1] ?? "", /^2 人目： 山田 様 会員登録あり・来店 0 回/);
   assert.doesNotMatch(cards(text)[0] ?? "", /会員登録/);
   const [head = ""] = text.split(">1 人にまとめる</button>");
   for (const told of [

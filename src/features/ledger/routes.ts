@@ -1,11 +1,12 @@
 // スタッフの台帳（docs/booking-staff.md「台帳」）。表と、予約を見る・取り消す・複製する。入れる所は new.ts、予約を直す所は edit.ts、
 // 休業は closures.ts
 import { Hono } from "hono";
+import { html } from "hono/html";
 import { canceledMail } from "../../domain/booking-mail.ts";
 import { codeText, customerText, isActive } from "../../domain/booking.ts";
 import { yen } from "../../domain/court-rate.ts";
 import { dateOf } from "../../domain/jst.ts";
-import { periodText } from "../../domain/schedule.ts";
+import { periodParts } from "../../domain/schedule.ts";
 import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { readForm, sentValues } from "../../http/forms.ts";
@@ -22,6 +23,7 @@ import {
   visitLink,
 } from "../../http/ledger.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
+import { whenText } from "../../http/views/whole.ts";
 import { closures } from "./closures.ts";
 import { editBooking } from "./edit.ts";
 import { teamNameForm } from "./forms.ts";
@@ -51,7 +53,7 @@ function closedOf(o: OpenedFacility, booking: Booking) {
   if (isActive(booking.status)) return null;
   const isCanceled = booking.status === "canceled";
   return {
-    text: `${isCanceled ? "取り消した" : "来なかった"}予約です。キャンセル料は、${yen(booking.cancelFee ?? 0)}です。`,
+    text: html`${isCanceled ? "取り消した" : "来なかった"}予約です。キャンセル料は、<span class="keep">${yen(booking.cancelFee ?? 0)}</span>です。`,
     visit: isCanceled ? null : visitLink(o, booking),
   };
 }
@@ -66,7 +68,7 @@ function bookingPage(c: C, o: OpenedFacility, booking: Booking, error: string | 
     close: linkTo(c, o, "/schedule", { date }, date),
     notice: noticeOf(c),
     facts: [
-      { label: "日時", value: periodText(booking) },
+      { label: "日時", value: whenText(periodParts(booking)) },
       { label: "コート", value: courtName(o, booking.courtId) },
       ...(teamName ? [{ label: "チーム名", value: teamName }] : []),
       ...(phone ? [{ label: "電話番号", value: phone, tel: true }] : []),

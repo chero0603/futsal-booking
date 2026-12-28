@@ -17,7 +17,7 @@ import {
 } from "../../domain/event-message.ts";
 import { canChange } from "../../domain/event-status.ts";
 import { dateOf, minutesOf } from "../../domain/jst.ts";
-import { periodText } from "../../domain/schedule.ts";
+import { periodParts } from "../../domain/schedule.ts";
 import { formatJst } from "../../domain/ua.ts";
 import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
@@ -27,6 +27,7 @@ import { checkValues, line, paragraph, sentValues } from "../../http/forms.ts";
 import { eventLink, onStaffEvent } from "../../http/ledger.ts";
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
+import { whenText } from "../../http/views/whole.ts";
 import { checkBody, sentBody, writeBody } from "./message-views.ts";
 import { phoneLink } from "./views.ts";
 
@@ -100,7 +101,7 @@ function writePage(
   ];
   const body = writeBody({
     event: event.name,
-    when: periodText(event),
+    when: whenText(periodParts(event)),
     lines: refused ? [refused] : lines,
     form: refused ? null : { action: messagePath(o, event), values, errors },
     calls: callsOf(o, event, v),

@@ -11,7 +11,7 @@ import { type App } from "./app.ts";
 import { beforeBatch } from "./d1.ts";
 import { create, filled, idOf, make, seen } from "./events.ts";
 import { addStaff, button, press, rows, screen, type Tab } from "./flows.ts";
-import { book, FRIDAY, h, names, NOW, opened, plain, TOP } from "./ledger.ts";
+import { book, FRIDAY, h, joined, names, NOW, opened, plain, TOP } from "./ledger.ts";
 import { ask, callsOf, MESSAGE, messaged, messagesTo, put, sendMessage, SENT } from "./messages.ts";
 import { facts } from "./reserve.ts";
 
@@ -79,7 +79,7 @@ test("名簿で、受付・来なかった・元に戻すができる。押し�
   const row = async (id: string) => {
     const html = (await tab.get(path)).text;
     const found = new RegExp(`<li id="e-${id}"[^>]*>(.*?)</li>`, "s").exec(html)?.[1] ?? assert.fail("行が無い");
-    const [state = null] = names(found, /<form [^>]*><strong>([^<]*)</g);
+    const [state = null] = names(joined(found), /<form [^>]*><strong>([^<]*)</g);
     return [state, ...names(found, /<button [^>]*>([^<]*)</g), ...names(found, /<a [^>]*>([^<]*)</g)];
   };
   assert.deepEqual(await row(taro), [null, "取り消す"], "前の日までは、受け付けない");
@@ -741,6 +741,7 @@ test("イベントの画面から、件名と本文を書いて、申し込ん�
     plain(writing.text),
     /エンジョイ個サル 2026年12月25日（金） 19:00〜21:00 申し込んだ 3人に、メールで送ります。いっしょに来る人と、キャンセル待ちの人と、この後で申し込む人には、届きません。 施設・イベント・日時・電話番号は、自動で入ります。 1 日に 3 回まで送れます。/,
   );
+  assert.ok(writing.text.includes('<span class="keep">19:00〜21:00</span>'), "時刻は、途中で折らない");
   assert.deepEqual(filled(writing.text, `${path}/message`), { subject: "", body: "" });
   const sent = await sendMessage(tab, path, 3);
   assert.equal(screen(sent).heading, "連絡を送りました");

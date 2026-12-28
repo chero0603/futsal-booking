@@ -2,6 +2,7 @@
 import { html } from "hono/html";
 import type { Html } from "../../http/views/layout.ts";
 import { cautionBand, visitForm, type Visits } from "../../http/views/visit.ts";
+import { dotted } from "../../http/views/whole.ts";
 
 /** 日時と場所と、予約した人かイベントの名前。href は、その予約かイベントの画面 */
 type Head = { hours: string; court: string; name: string; href: string };
@@ -57,8 +58,8 @@ export const eventRow = (
 <strong>${b.hours}</strong>
 <span>${b.court}</span>
 <div class="full"><a href="${b.href}">${b.name}</a></div>
-<span class="price">${b.count}</span>
-<span>${b.status}</span>
+<span class="price keep">${b.count}</span>
+<span>${dotted(b.status)}</span>
 ${b.roster ? html`<div class="do"><a class="btn btn-small" href="${b.roster}">名簿</a>${b.left ? html` <span>来た人の受付が、まだ ${b.left} 件</span>` : ""}</div>` : ""}
 </li>`;
 
