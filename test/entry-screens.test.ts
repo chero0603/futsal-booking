@@ -4,9 +4,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
+import { customerStore } from "../src/infra/db/customers.ts";
+import { entryStore } from "../src/infra/db/entries.ts";
 import { eventStore } from "../src/infra/db/events.ts";
 import type { App } from "./app.ts";
-import { fill, log, span } from "./booking.ts";
+import { fill, log, span, STAFF } from "./booking.ts";
 import { beforeBatch } from "./d1.ts";
 import {
   add,
@@ -22,6 +24,7 @@ import {
   stepTo,
   waitOf,
 } from "./entries.ts";
+import { seen } from "./events.ts";
 import {
   addOther,
   addTenant,
@@ -470,6 +473,39 @@ test("二重に送っても、確定の後に戻っても、申し込みは 1 �
   assert.deepEqual([entries(app).length, app.mails().length - mails], [1, 1]);
 });
 
+test("スタッフが足したか、後から名前を直した申し込みがあるときに送ると、内容が登録と同じでも違っても、同じ知らせを出す", async (t) => {
+  const entered = { name: "山田 太郎", phone: "09011112222", email: TARO };
+  const cases: Record<string, (o: Awaited<ReturnType<typeof opened>>) => Promise<unknown>> = {
+    スタッフが足した: async ({ app, id }) => {
+      const entry = { event: await seen(app, id), customer: entered, seen: null, counts: { general: 1 } };
+      const added = { ...entry, price: 1500, fees: [] };
+      assert.ok(await entryStore(app.bindings.DB).add("t1", added, log(), () => null));
+    },
+    "本人がネットで申し込んで、スタッフが後から名前を直した": async ({ app, tab, id }) => {
+      await enter(tab, entryOf(id), { name: "山田" });
+      const customers = customerStore(app.bindings.DB);
+      const [[row] = []] = rows(app, "customer", "id");
+      const before = (await customers.find("t1", String(row))) ?? assert.fail("いない");
+      assert.ok(await customers.change("t1", before, { ...entered, memberUntil: null }, STAFF));
+    },
+  };
+  for (const [name, prepare] of Object.entries(cases))
+    await t.test(name, async (s) => {
+      const o = await opened(s);
+      const { app, tab, id } = o;
+      const terms = termsOf((await tab.get(entryOf(id))).text);
+      await prepare(o);
+      const booked = `/f/umi/booked/${String(rows(app, "eventEntry", "id")[0]?.[0])}`;
+      const answers = [];
+      for (const over of [{}, { name: "佐藤 花子" }, { phone: "0399998888" }, { name: "" }])
+        answers.push((await tab.post(entryOf(id), { ...NAMES, terms, ...over })).location);
+      answers.push((await tab.post(entryOf(id, { general: 2 }), { ...NAMES, terms })).location);
+      assert.deepEqual(new Set(answers), new Set([`${booked}?again=1`]));
+      assert.deepEqual(rows(app, "customer", "name", "phone"), [[entered.name, entered.phone]]);
+      assert.equal(entries(app).length, 1);
+    });
+});
+
 test("申し込んだ後に、申し込めなかったときの URL を開き直しても、施設が料金の種類を隠しても、申し込み済みとだけ知らせる", async (t) => {
   const { app, tab, id } = await opened(t);
   const url = entryOf(id, { student: 1 });
@@ -535,9 +571,13 @@ test("施設のメンバーは、本人の 1 人分だけが、いちばん安�
   assert.doesNotMatch(withoutRandom(mainOf(confirm.text)), /山田 登録|0001/, "登録してある名前と電話番号は出さない");
   assert.deepEqual(screen(confirm).values, {}, "名前と電話番号の欄は無い");
   assert.doesNotMatch(confirm.text, /class="who"/, "本人が会員として登録した名前を使うようには見せない");
-  await enter(tab, url, { name: "別の名前", phone: "" });
+  const booked = await enter(tab, url, { name: "別の名前", phone: "" });
   assert.deepEqual(entries(app), [['{"general":2,"student":1}', 3, 3700, "booked"]]);
   assert.deepEqual(rows(app, "customer", "name"), [["山田 登録"]]);
+  const again = async (counts: Record<string, number>) =>
+    (await tab.post(entryOf(id, counts), sentBy(confirm.text))).location;
+  assert.equal(await again({ general: 2, student: 1 }), booked, "二重に送っても、反映していないとは知らせない");
+  assert.equal(await again({ general: 1 }), `${booked}?again=1`);
 });
 
 test("予約の一覧から取り消すと、キャンセル料が残り、空いた人数に、もう一度申し込める", async (t) => {

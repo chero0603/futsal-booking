@@ -1,12 +1,14 @@
-// 送信待ちのメールの送り直し（src/infra/notification-outbox.ts）。ほかのメールとの順番は test/mail-outbox.test.ts、前の日の
-// お知らせは test/reminder-db.test.ts
+// 送信待ちのメールの送り直しと、通知を送れなかったときの、残りの人の通知（src/infra/notification-outbox.ts）。ほかのメールとの順番は
+// test/mail-outbox.test.ts、前の日のお知らせは test/reminder-db.test.ts
 import assert from "node:assert/strict";
-import { mock, test } from "node:test";
+import { mock, test, type TestContext } from "node:test";
+import { z } from "zod";
 import { cleanup } from "../src/infra/db/cleanup.ts";
-import { mailOutboxStore } from "../src/infra/db/mail-outbox.ts";
+import { enqueueIfChanged, mailOutboxStore } from "../src/infra/db/mail-outbox.ts";
 import { createLogger } from "../src/infra/log.ts";
 import { MaybeSent } from "../src/infra/maybe-sent.ts";
 import { dispatch } from "../src/infra/notification-outbox.ts";
+import { sendPush } from "../src/infra/push.ts";
 import { memoryD1 } from "./d1.ts";
 import { mailOnly } from "./helpers.ts";
 
@@ -110,6 +112,82 @@ test("送る途中で処理が落ちたら、確保の期限（2 分）が過ぎ
   await o.clean(23);
   await o.run(23 * 60);
   assert.deepEqual([o.sent, o.rows()], [[mail.subject], 0]);
+});
+
+/**
+ * 通知でも知らせる会員が 3 人いて（スマホは 1 台ずつ）、メールを 1 通ずつ待っているところ。reply は、Expo の返事（はじめの 1 回だけ）。
+ * asked は、Expo に頼んだスマホの番号
+ */
+async function pushing(
+  t: TestContext,
+  reply: (signal: AbortSignal | null | undefined) => Response | Promise<Response>,
+) {
+  const { db, binding } = memoryD1();
+  mock.timers.setTime(START);
+  for (const id of ["a", "b", "c"]) {
+    const email = `${id}@example.jp`;
+    db.prepare(
+      `INSERT INTO "user" ("id", "name", "username", "email", "emailVerified", "createdAt", "updatedAt") VALUES (?1, '', ?1, ?2, 1, '', '')`,
+    ).run(id, email);
+    db.prepare(
+      `INSERT INTO "session" ("id", "expiresAt", "token", "createdAt", "updatedAt", "userId") VALUES (?1, '2027-01-31', ?1, '', '', ?1)`,
+    ).run(id);
+    const push = { title: "予約を取り消しました", body: "うみ", path: "/reservations" };
+    await binding.batch([
+      binding.prepare('INSERT INTO "pushDevice" ("sessionId", "token") VALUES (?1, ?1)').bind(id),
+      enqueueIfChanged(binding, { ...mail, to: email, push }, new Date(START)),
+    ]);
+  }
+  const asked: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_: string, { body, signal }: RequestInit) => {
+    const [message] = z.array(z.object({ to: z.string() })).parse(JSON.parse(z.string().parse(body)));
+    return asked.push(message?.to ?? "") === 1 ? reply(signal) : Response.json({ data: [{ status: "ok" }] });
+  });
+  const mailed: string[] = [];
+  const events: string[] = [];
+  await dispatch(
+    binding,
+    {
+      mail: async ({ to }) => void mailed.push(to),
+      push: (message, tokens, ttl) => sendPush({ transport: "expo", accessToken: undefined }, message, tokens, ttl),
+    },
+    createLogger("cron", (line) => void events.push(/"event":"([^"]*)"/.exec(line)?.[1] ?? line)),
+  );
+  return { asked: asked.length, mailed: mailed.length, events };
+}
+
+test("Expo が 1 回だけ、JSON でない返事をしても、残りの人には通知を送る。メールは、どの人にも届く", async (t) => {
+  for (const reply of [
+    () => new Response("<html><h1>502 Bad Gateway</h1></html>", { status: 502 }),
+    () => new Response("<html>", { status: 200 }),
+    () => new Response(null, { status: 503 }),
+  ])
+    await t.test(String(reply), async (s) => {
+      assert.deepEqual(await pushing(s, reply), { asked: 3, mailed: 3, events: ["notification.push_failed"] });
+    });
+});
+
+test("Expo が応答しないか、返事の途中で止まったら、その回の残りの通知は送らない。メールは、どの人にも届く", async (t) => {
+  /** 途中まで返して、打ち切られるまで止まる返事 */
+  const stalled = (signal: AbortSignal | null | undefined) =>
+    new Response(
+      new ReadableStream({
+        start(body) {
+          body.enqueue(new TextEncoder().encode('{"data":'));
+          signal?.addEventListener("abort", () => body.error(signal.reason));
+        },
+      }),
+    );
+  const unreachable = () => Promise.reject(new TypeError("Network connection lost."));
+  for (const reply of [unreachable, stalled])
+    await t.test(reply.name, async (s) => {
+      s.mock.method(AbortSignal, "timeout", () => {
+        const limit = new AbortController();
+        setImmediate(() => limit.abort(new DOMException("", "TimeoutError")));
+        return limit.signal;
+      });
+      assert.deepEqual(await pushing(s, reply), { asked: 1, mailed: 3, events: ["notification.push_failed"] });
+    });
 });
 
 test("送信待ち通知は同時に処理しても同じ行を二重に取得しない", async () => {
