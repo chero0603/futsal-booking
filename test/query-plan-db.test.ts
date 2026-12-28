@@ -307,7 +307,7 @@ test("毎週のまとまりを読み、まとめて直し、中止するとき�
   const content = { ...event(), id: "e1", version: 1, courtIds: ["A"], ...span(h(19), h(21)) };
   const [subject, text, push] = ["", "", { title: "", body: "", path: "/" }];
   const people = { entrants: "", waiters: "" };
-  const changing = [{ ...content, ...people, opened: { subject, text, push } }];
+  const changing = [{ ...content, ...people, isChanged: true, opened: { subject, text, push } }];
   const week = { id: "e1", version: 1, decidedAt: null, ...people, waits: true };
   const canceling = [{ ...week, line: "", waitLine: "", head: "" }];
   const mail = { subject, text, push };

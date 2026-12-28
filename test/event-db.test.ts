@@ -1675,18 +1675,18 @@ async function setUpWeekly(count = 4, over: Parameters<typeof event>[0] = {}) {
 type Weekly = Awaited<ReturnType<typeof setUpWeekly>>;
 /** 見ていた回。entrants（申し込んでいる人）と waiters（待っている人）は、after で読んだときだけある */
 type Week = Awaited<ReturnType<Weekly["week"]>> & { entrants?: string; waiters?: string };
-/** はじめの回を開いて、見ていた回（weeks）を、to のとおりに直す */
+/** はじめの回を開いて、見ていた回（weeks）を、to のとおりに直す。isChanged が false の回は、確かめるだけ */
 const changeAll = async (
   db: Weekly,
   weeks: Week[],
-  to: (week: Week, at: number) => Partial<Week> & { opened?: typeof OPENED },
+  to: (week: Week, at: number) => Partial<Week> & { opened?: typeof OPENED; isChanged?: boolean },
   detail = "",
   tenantId = "t1",
 ) =>
   db.events.changeAfter(
     tenantId,
     db.idOf(0),
-    weeks.map((week, i) => ({ opened: null, entrants: null, waiters: null, ...week, ...to(week, i) })),
+    weeks.map((week, i) => ({ isChanged: true, opened: null, entrants: null, waiters: null, ...week, ...to(week, i) })),
     log(detail),
     NOW,
   );
@@ -1833,7 +1833,7 @@ const swapWait = ({ db }: Weekly) =>
 const updateCustomer = ({ db }: Weekly, { email }: { email: string }, set: string) =>
   db.prepare(`UPDATE "customer" SET ${set} WHERE "email" = ?`).run(email);
 
-test("1 回でも、見ていた版か、申し込んだ人か、待っている人と違うか、申し込みが定員を超えるか、中止されていれば、どの回も変わらない。記録も、空きの知らせも残らない", async () => {
+test("1 回でも、見ていた版か、申し込んだ人か、待っている人と違うか、申し込みが定員を超えるか、中止されていれば、どの回も変わらない。記録も、空きの知らせも残らない。違うのが、変わらない回でも同じ", async () => {
   for (const [why, meanwhile] of [
     ["先に直した", async (db: Weekly) => changeAll(db, [await db.week(2)], () => ({ name: "先に直した" }))],
     ["定員を超える申し込みが入った", async (db: Weekly) => fill(db.db, db.idOf(2), 21)],
@@ -1854,7 +1854,36 @@ test("1 回でも、見ていた版か、申し込んだ人か、待っている
     const result = await changeAll(db, seen, () => ({ name: "夜サル", capacity: 20, opened: OPENED }));
     assert.equal(result, "stale", why);
     assert.deepEqual(await stateOfAll(db), state, why);
+    // 変わったのは、はじめの回（待っている人）か、終わりの回（ほか）
+    for (const at of [0, 2]) {
+      const other = await changeAll(db, seen, (_, i) => (i === at ? { isChanged: false } : { name: "夜サル" }));
+      assert.equal(other, "stale", `${why}（${at + 1} 回めは変わらない）`);
+      assert.deepEqual(await stateOfAll(db), state, why);
+    }
   }
+});
+
+test("変わらない回は、見ていたもののままかを確かめるだけで、ほかの回だけを直す。変わらない回の版とふさがりは、そのまま残る", async () => {
+  const db = await setUpWeekly(3);
+  fill(db.db, db.idOf(1), 2);
+  const uses = () => db.rows("courtUse", "id", "eventId").filter(([, eventId]) => eventId === db.idOf(1));
+  const [week, use] = [await db.week(1), uses()];
+  assert.equal(
+    await changeAll(db, await db.after(), (_, i) => (i === 1 ? { isChanged: false } : { name: "夜サル" })),
+    "changed",
+  );
+  assert.deepEqual(
+    (await db.all()).map(({ name, version }) => [name, version]),
+    [
+      ["夜サル", 2],
+      [week.name, 1],
+      ["夜サル", 2],
+    ],
+  );
+  assert.deepEqual([await db.week(1), uses()], [week, use]);
+  const before = await stateOfAll(db);
+  assert.equal(await changeAll(db, await db.after(), () => ({ isChanged: false })), "stale", "変わる回が無い");
+  assert.deepEqual(await stateOfAll(db), before);
 });
 
 test("確かめた後に、1 回でもコートがふさがったら、どの回も変わらない。自分がいまふさいでいる所には、重ねて動かせる", async () => {

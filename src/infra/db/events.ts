@@ -28,8 +28,11 @@ type Version = { id: string; version: number };
 type Seen = Version & { entrants: string | null; waiters: string | null };
 /** 直した後のイベント */
 type Changed = EventContent & Period & { courtIds: string[] };
-/** まとめて直す回の、見ていたものと、直した後。opened は、これで空くことを、待っている全員に知らせる文（空かないなら null） */
-type Change = Seen & Changed & { opened: Notice | null };
+/**
+ * まとめて直す回の、見ていたものと、直した後。isChanged が false の回は、見ていたもののままかを確かめるだけで、書き換えない。opened は、これで
+ * 空くことを、待っている全員に知らせる文（空かないなら null）
+ */
+type Change = Seen & Changed & { isChanged: boolean; opened: Notice | null };
 /**
  * まとめて中止する回の、見ていたものと、開催が決まった時刻。waits は、待っている人にも知らせるか。ほかは、メールに書く、この回の文
  * （booking-mail.ts の eventCanceledMails）
@@ -272,13 +275,14 @@ const allAre = (can: string) => `json_array_length(?1) = (
     SELECT count(*) FROM json_each(?1) r CROSS JOIN "event" e ON e."id" = ${sent("id")} AND +e."tenantId" = ?2
     WHERE e."version" = ${sent("version")} AND e."canceledAt" IS NULL AND ${can}
       AND ${isSeen("entrants", ENTRANTS)} AND ${isSeen("waiters", WAITERS)})`;
-/** 日時とコートは、申し込みが入ったことがあれば、変えられない */
+/** 書き換えるのは、変わる回（isChanged）だけ。日時とコートは、申し込みが入ったことがあれば、変えられない */
 const CHANGE = `UPDATE "event" SET "name" = ${sent("name")}, "about" = ${sent("about")}, "capacity" = ${sent("capacity")},
     "minimum" = ${sent("minimum")}, "closeHours" = ${sent("closeHours")}, "showName" = ${sent("showName")},
     "startAt" = ${sent("startAt")}, "endAt" = ${sent("endAt")}, "courtIds" = ${sent("courtIds")}, "level" = ${sent("level")},
     "alone" = ${sent("alone")}, "ball" = ${sent("ball")}, "bib" = ${sent("bib")}, "shoes" = ${sent("shoes")},
     "version" = "version" + 1
-  FROM json_each(?1) r WHERE "event"."id" = ${sent("id")} AND +"event"."tenantId" = ?2 AND ${allAre(
+  FROM json_each(?1) r
+  WHERE "event"."id" = ${sent("id")} AND +"event"."tenantId" = ?2 AND ${sent("isChanged")} AND ${allAre(
     `${sent("capacity")} >= ${ENTERED} AND (
       (e."startAt", e."endAt", e."courtIds") = (${sent("startAt")}, ${sent("endAt")}, ${sent("courtIds")}) OR NOT ${HAS_ENTRIES})`,
   )}`;
@@ -286,7 +290,8 @@ const CHANGE = `UPDATE "event" SET "name" = ${sent("name")}, "about" = ${sent("a
  * 1 つか、いくつもの回（weeks）の、内容と、日時とコートを直す。version は、直す人が見ていた版。動かす先が 1 面でもふさがっていれば "taken"、
  * ほかの人が 1 回でも先に直したか中止していれば "stale" を返し、どちらも、どの回も、元のイベントとふさがりのまま残す。確かめてから書き込む
  * までのあいだに申し込みが入り、日時かコートを変えられなくなったか、定員が申し込み済みの数より少なくなるときも "stale"（見ていた人（Seen）を渡せば、
- * 申し込んでいる人が変わっただけでも）。操作の記録は、target（直す人が開いていたイベント）に 1 つ残す
+ * 申し込んでいる人が変わっただけでも）。変わらない回も、一緒に渡せば、同じように確かめる。操作の記録は、target（直す人が開いていた
+ * イベント）に 1 つ残す
  */
 async function changeEvents(
   db: D1Database,
@@ -300,6 +305,7 @@ async function changeEvents(
   const rows = weeks.map((v) => ({
     id: v.id,
     version: v.version,
+    isChanged: v.isChanged,
     entrants: v.entrants,
     waiters: v.waiters,
     name: v.name,
@@ -317,11 +323,12 @@ async function changeEvents(
     bib: v.bib,
     shoes: v.shoes,
   }));
+  const changing = weeks.filter(({ isChanged }) => isChanged);
   const saved = await unlessTaken(db, [
     db.prepare(CHANGE).bind(JSON.stringify(rows), tenantId),
     recordIfChanged(db, "event.change", actor, target, now, { detail }),
     ...(opened.length ? [enqueueOpened(db, tenantId, opened, now)] : []),
-    ...reoccupy(db, tenantId, weeks),
+    ...reoccupy(db, tenantId, changing),
   ]);
   if (!saved) return "taken";
   return changes(saved) ? "changed" : "stale";
@@ -450,7 +457,7 @@ export const eventStore = (db: D1Database) => ({
       db,
       tenantId,
       id.id,
-      [{ ...v, id: id.id, version: id.version, entrants: null, waiters: null, opened }],
+      [{ ...v, id: id.id, version: id.version, isChanged: true, entrants: null, waiters: null, opened }],
       log,
       now,
     ),

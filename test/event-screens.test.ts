@@ -845,6 +845,11 @@ const editAfter = async (tab: Tab, path: string, over: Record<string, string>) =
   const form = filled((await tab.get(`${path}/edit`)).text, `${path}/edit`);
   return tab.post(`${path}/edit`, { ...form, ...over, scope: "after" });
 };
+/** 直す画面を開き、「この回だけ」のまま、over を入れて保存する */
+const changeOne = async (tab: Tab, path: string, over: Record<string, string>) => {
+  const form = filled((await tab.get(`${path}/edit`)).text, `${path}/edit`);
+  assert.equal((await tab.post(`${path}/edit`, { ...form, ...over })).location, `${path}?done=saved`);
+};
 /** 確かめる画面の、heading の下に並ぶ回 */
 const weeksIn = (html: string, heading: string) => {
   const list = new RegExp(`<h2>${heading}（(\\d+) 回）</h2>\\s*<ul class="rows">(.*?)</ul>`, "s").exec(html);
@@ -1106,16 +1111,12 @@ test("見せた結果のまま押すと、まとめて保存する。続けて 2
 
 test("見せた後に、後の回に申し込みが入るか、ほかの人が直すか、中止するか、コートがふさがったら、何も変えずに、いまの結果を見せ直す。書き込む直前でも同じ", async (t) => {
   const { app, tab, path } = await weeklyOpened(t, 12);
-  const changeOne = async (at: number, over: Record<string, string>) => {
-    const form = filled((await tab.get(`${path(at)}/edit`)).text, `${path(at)}/edit`);
-    assert.equal((await tab.post(`${path(at)}/edit`, { ...form, ...over })).location, `${path(at)}?done=saved`);
-  };
   const date = (at: number) => new Date(Date.parse(FRIDAY) + at * 7 * 864e5).toISOString().slice(0, 10);
   let at = 11;
   for (const isLate of [false, true])
     for (const [why, meanwhile, shown] of [
       ["申し込み", async (i: number) => enter(app, path(i), 1), "申し込みが入ったことがあるので"],
-      ["直した", async (i: number) => changeOne(i, { name: "先に直した名前" }), ""],
+      ["直した", async (i: number) => changeOne(tab, path(i), { name: "先に直した名前" }), ""],
       ["中止", async (i: number) => press(tab, `${path(i)}/cancel`, "この回だけを中止する"), ""],
       [
         "コート",
@@ -1151,7 +1152,7 @@ test("見せた後に、後の回に申し込みが入るか、ほかの人が�
     }
   // 出し直した画面から、そのまま保存できる
   const page = await editAfter(tab, path(0), { capacity: "20" });
-  await changeOne(1, { name: "先に直した名前" });
+  await changeOne(tab, path(1), { name: "先に直した名前" });
   const again = await button(tab, page.text, "10 回を保存する")();
   assert.equal((await button(tab, again.text, "10 回を保存する")()).location, `${path(0)}?done=series-saved`);
   assert.equal((await seen(app, idOf(path(1)))).name, "先に直した名前", "変えていない項目は残る");
@@ -1199,6 +1200,53 @@ test("見せた後に、後の回の申し込みが、入るか、別の人に�
   assert.equal((await button(tab, again.text, "3 回を保存する")()).location, `${path(0)}?done=series-saved`);
 });
 
+test("書き込む直前に、もう同じ内容の回か、コートを変えられない回の、申し込みか内容が変わっても、ほかの回を保存せずに、いまの内容を見せ直す", async (t) => {
+  const { app, tab, path } = await weeklyOpened(t, 3);
+  for (const id of ["ichiro", "jiro"]) addCustomer(app, id);
+  const leave = (at: number) =>
+    app.db.prepare(`UPDATE "eventEntry" SET "status" = 'canceled' WHERE "eventId" = ?`).run(idOf(path(at)));
+  const swap = (at: number) => {
+    leave(at);
+    enterAs(app, path(at), "jiro", 2);
+  };
+  // 2 回めは、もう同じ名前とコート。3 回めは、名前は同じで、申し込みがあるのでコートを変えられない
+  await changeOne(tab, path(1), { name: "朝サル", "court-A": "1" });
+  await changeOne(tab, path(2), { name: "朝サル" });
+  enterAs(app, path(2), "ichiro", 2);
+  const over = { name: "朝サル", "court-A": "1" };
+  const enterTwo = (at: number) => enterAs(app, path(at), "ichiro", 2);
+  const enlarge = (at: number) => changeOne(tab, path(at), { capacity: "20" });
+  for (const [why, at, meanwhile, shown] of [
+    ["同じ内容の回に、申し込みが入った", 1, enterTwo, "申し込み 2 / 15人 もう、同じ"],
+    ["同じ内容の回の、申し込んだ人が入れ替わった", 1, swap, "申し込み 2 / 15人 もう、同じ"],
+    ["同じ内容の回の、申し込みが取り消された", 1, leave, "申し込み 0 / 15人 もう、同じ"],
+    ["変えられない回の、申し込んだ人が入れ替わった", 2, swap, "申し込み 2 / 15人 申し込みが入った"],
+    ["同じ内容の回を、ほかの人が直した", 1, enlarge, "申し込み 0 / 20人 もう、同じ"],
+    ["変えられない回を、ほかの人が直した", 2, enlarge, "申し込み 2 / 20人 申し込みが入った"],
+  ] as const) {
+    const page = await editAfter(tab, path(0), over);
+    let before: string[] = [];
+    beforeBatch(app, 'UPDATE "event"', async () => {
+      await meanwhile(at);
+      before = contentsOf({ app });
+    });
+    const again = await button(tab, page.text, "1 回を保存する")();
+    assert.deepEqual([again.status, screen(again).notices], [400, [AFTER_CHANGED]], why);
+    assert.match(weeksIn(again.text, "変わらない所がある回")[at - 1] ?? "", new RegExp(shown), why);
+    assert.deepEqual(contentsOf({ app }), before, why);
+  }
+  const page = await editAfter(tab, path(0), over);
+  beforeBatch(app, 'UPDATE "event"', () => press(tab, `${path(2)}/cancel`, "中止する"));
+  const again = await button(tab, page.text, "1 回を保存する")();
+  const kept = weeksIn(again.text, "変わらない所がある回");
+  assert.deepEqual([again.status, kept.length], [400, 1], "中止した回は、もう出ない");
+  assert.ok(audit(app).every((line) => !line.includes("この回から後")));
+  // 出し直した画面からは、そのまま保存できる。変わらない回の版は、進まない
+  const others = contentsOf({ app }).slice(1);
+  assert.equal((await button(tab, again.text, "1 回を保存する")()).location, `${path(0)}?done=series-saved`);
+  assert.deepEqual(contentsOf({ app }).slice(1), others);
+});
+
 test("この回を、同じ日の変わらない回より後の時刻に動かしても、続けて 2 回送られた 2 回めは、もう保存したと分かる", async (t) => {
   const { app, tab, path } = await weeklyOpened(t, 2, { start: String(h(10)), end: String(h(12)) });
   const form = filled((await tab.get(`${path(1)}/edit`)).text, `${path(1)}/edit`);
@@ -1216,13 +1264,9 @@ test("この回を、同じ日の変わらない回より後の時刻に動か�
 
 test("見せた後に、ほかの人が、この回を同じ内容に、後の回を違う内容に直していたら、保存したことにせず、いまの内容を出す", async (t) => {
   const { app, tab, path } = await weeklyOpened(t, 2);
-  const changeOne = async (at: number, over: Record<string, string>) => {
-    const form = filled((await tab.get(`${path(at)}/edit`)).text, `${path(at)}/edit`);
-    assert.equal((await tab.post(`${path(at)}/edit`, { ...form, ...over })).location, `${path(at)}?done=saved`);
-  };
   const page = await editAfter(tab, path(0), { name: "朝サル" });
-  await changeOne(0, { name: "朝サル" });
-  await changeOne(1, { capacity: "20" });
+  await changeOne(tab, path(0), { name: "朝サル" });
+  await changeOne(tab, path(1), { capacity: "20" });
   const before = contentsOf({ app });
   const again = await button(tab, page.text, "2 回を保存する")();
   assert.deepEqual([again.status, screen(again).notices], [400, [STALE]]);

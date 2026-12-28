@@ -196,11 +196,14 @@ async function planPage(
   return render(c, "この回から後を直す", body, { frame: tenantFrame(c, o), status });
 }
 
-/** 見せたとおりの plan で、まとめて保存する。書けたら true。待っている人は、空きを知らせる回だけ、見たままかを確かめる */
+/**
+ * 見せたとおりの plan で、まとめて保存する。書けたら true。変わらない回も渡して、見たままかを確かめる。待っている人は、空きを知らせる回だけ
+ * 確かめる
+ */
 async function saveAfter(c: C, o: OpenedFacility, event: Event, v: { to: Event; plan: Plan; now: Date }) {
-  const weeks = v.plan.flatMap(({ week, after, isChanged }) => {
+  const weeks = v.plan.map(({ week, after, isChanged }) => {
     const opened = openedBy(c, o, week, after, v.now);
-    return isChanged ? [{ ...after, opened, waiters: opened && week.waiters }] : [];
+    return { ...after, isChanged, opened, waiters: opened && week.waiters };
   });
   const log = { actor: staffActor(c, o), detail: changedText(v.plan, event, v.to) };
   const result = await c.var.store.events.changeAfter(o.tenant.id, event.id, weeks, log, v.now);
