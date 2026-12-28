@@ -12,7 +12,8 @@
 // - disableTypeChecks: false: 既定では、型の検査を止めるコメントを、すべての JS・TS のファイルの先頭に書き込む。Node は型を
 //   検査せずに読むので要らず、その場で書き換えるファイルを、変異を当てるファイルだけにする
 // - 範囲の前に --plugin <ファイル> を付けると、テストをその test runner のプラグインで流す（どの変異にも同じ流し方をするので、通った
-//   変異は数えない）。変異が 1 つも無いことと、気づいたか見逃したかのどちらでもない結果は、当て直さずに未完了とする
+//   変異は数えない）。気づいたか見逃したかのどちらでもない結果は、当て直さずに未完了とする
+// - 変異が 1 つも無ければ、何も確かめていないので、未完了とする
 // - --plugin のプロセスは、REUSE 件ごとに作り直す。変異ごとにモジュールを読み直し、Node は読んだモジュールを手放さないので、使い続けると
 //   メモリが数 GB まで増え、片付け（GC）だけで 1 件に何秒もかかるようになる（#273）
 import { readFileSync } from "node:fs";
@@ -54,10 +55,14 @@ const run = (ranges, { concurrency, timeoutMS, timeoutFactor }) =>
 
 const sourcePath = (file) => relative(process.cwd(), file).split(sep).join("/");
 const first = await run(mutate, FIRST);
+if (!first.length) {
+  console.error("変異が 1 つもありません（未完了）。変異を当てる範囲を確かめてください");
+  process.exitCode = 1;
+}
 if (plugin) {
   const errors = first.filter((r) => !["Killed", "Survived"].includes(r.status));
   console.error(`変異 ${first.length} 件、未完了 ${errors.length} 件`);
-  if (!first.length || errors.length) {
+  if (errors.length) {
     for (const r of errors) console.error(sourcePath(r.fileName), r.location.start, r.status, r.statusReason);
     process.exitCode = 1;
   }

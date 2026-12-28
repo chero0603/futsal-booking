@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  cpSync,
   existsSync,
   lstatSync,
   mkdtempSync,
@@ -227,6 +228,7 @@ test("保護対象（秘密の値のファイル・本番への操作・直接�
       shellInput("npx wrangler2 deploy"),
       shellInput("cat .dev.vars"),
       shellInput("gh pr merge 1 --squash"),
+      { tool_name: "mcp__github__merge_pull_request", tool_input: { pullNumber: 1 }, cwd: ROOT },
     ]) {
       assert.equal(decide(cli, input).decision, "deny", `${cli}: ${JSON.stringify(input)}`);
     }
@@ -259,6 +261,37 @@ test("通常の編集とコマンド（依存の追加・更新を含む）は�
     ]) {
       assert.deepEqual(decide(cli, input), { decision: "defer", reason: "" }, `${cli}: ${JSON.stringify(input)}`);
     }
+  }
+});
+
+test("操作の前のフックは、読み込むファイルが壊れて動けなければ、どの CLI でも操作を断る（終了コード 2）", (t) => {
+  // 設定に書いたままのコマンドが呼ぶファイルの写し（このリポジトリのものは壊さない）
+  const dir = mkdtempSync(join(tmpdir(), "agent-broken-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // Codex のコマンドは、git のリポジトリの直下から探す
+  git(dir, "init", "-q");
+  for (const path of [".claude/hooks", ".claude/settings.json", ".codex/hooks.json", "kit"])
+    cpSync(join(ROOT, path), join(dir, path), { recursive: true });
+  /** 壊すファイルごとの、動けなくなる道具（共に読む部品なら、コマンドも編集も） */
+  const parts: [string, ("shell" | "edit")[]][] = [
+    ["kit/gate.ts", ["shell"]],
+    [".claude/hooks/agent-policy.mjs", ["shell", "edit"]],
+    [".claude/hooks/agent-io.mjs", ["shell", "edit"]],
+  ];
+  for (const cli of CLIS) {
+    const inputs = { shell: shellInput("git status"), edit: editInput(cli, "src/app.ts") };
+    const statuses = (name: keyof typeof inputs) =>
+      commandsFor(cli, "PreToolUse", inputs[name].tool_name).map((command) => {
+        const { status, stdout } = runHook(cli, command, inputs[name], dir);
+        return [status, stdout];
+      });
+    for (const [file, broken] of parts) {
+      const text = readFileSync(join(dir, file), "utf8");
+      writeFileSync(join(dir, file), `${text}\nconst = ;\n`);
+      for (const name of broken) assert.deepEqual(statuses(name), [[2, ""]], `${cli}: ${file} を壊した ${name}`);
+      writeFileSync(join(dir, file), text);
+    }
+    for (const name of ["shell", "edit"] as const) assert.deepEqual(statuses(name), [[0, ""]], `${cli}: ${name}`);
   }
 });
 
