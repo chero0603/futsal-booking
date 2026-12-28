@@ -73,9 +73,9 @@ export async function guestEmail(c: C) {
   return guest;
 }
 
-/** 登録の途中の情報を書き換える（期限はそのまま）。もう無ければ false */
-export const saveSignUp = (c: C, tokenHash: string, data: SignUpData) =>
-  c.var.store.signUps.save(tokenHash, data, new Date());
+/** 登録の途中の情報を、いまの中身から change で作ったものに書き換える（src/infra/db/signups.ts の save） */
+export const saveSignUp = (c: C, tokenHash: string, change: (current: SignUpData) => SignUpData | null) =>
+  c.var.store.signUps.save(tokenHash, change, new Date());
 
 /**
  * 登録の途中の情報と一時画像を消す（取り消し）。登録を完了する処理が先に受け付けていれば、どれも残して false。Cookie は、もう何も指さないので

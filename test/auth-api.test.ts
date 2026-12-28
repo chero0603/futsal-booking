@@ -30,7 +30,7 @@ import {
   staffTab,
 } from "./flows.ts";
 import { T0 } from "./helpers.ts";
-import { answerToPasskey, authenticator, registerPasskey } from "./webauthn.ts";
+import { answerToPasskey, authenticator, openedBy, openerOf, registerPasskey } from "./webauthn.ts";
 
 const { createAuth } = await import("../src/infra/auth.ts");
 const authOf = (app: App) => createAuth(app.bindings, app.context, createLogger("http"));
@@ -303,6 +303,44 @@ test("パスキーでログインした応答の本文には、会員・スタ�
     const stranger = await answerToPasskey(app.browser(), authenticator(), side);
     assert.notEqual(stranger.status, 200, `${side}: 登録していないパスキー`);
     assert.match(stranger.text, /"code":"PASSKEY_NOT_FOUND"/);
+  }
+});
+
+test("パスキーの登録の API に、登録と同時のログイン（createSession）を頼んでも、会員・スタッフ・サービス管理者のどれでも断り、ログインもパスキーもお知らせも増えない。頼まなければ登録でき、応答にログインの記録とその人の情報は無い", async (t) => {
+  const { app, tab } = await signedIn(t);
+  addTenant(app, "t1", "うみ");
+  addStaff(app, "s1", OWNER, "t1", "owner");
+  addAdmin(app);
+  const admin = app.browser();
+  await admin.post("/admin/login", { email: ADMIN });
+  await app.settle();
+  await admin.post("/admin/login/verify", { otp: lastCode(app) });
+  for (const [side, opened, page, tables] of [
+    ["", tab, "/passkeys/add", ["session", "passkey"]],
+    ["/staff", await staffTab(app, OWNER), "/staff/passkey", ["staffSession", "staffPasskey"]],
+    ["/admin", admin, "/admin/passkey", ["adminSession", "adminPasskey"]],
+  ] as const) {
+    await app.settle();
+    const api = `${side}/api/auth/passkey`;
+    const key = authenticator();
+    const counts = () => [...tables.map((table) => rows(app, table, "id").length), app.mails().length];
+    const register = async (extra: object) => {
+      const opener = openerOf((await opened.get(page)).text);
+      return openedBy(opened, opener, async () => {
+        const options: unknown = JSON.parse((await opened.get(`${api}/generate-register-options`)).text);
+        return opened.json(`${api}/verify-registration`, { response: key.register(options), ...extra });
+      });
+    };
+    const before = counts();
+    const refused = await register({ createSession: true });
+    await app.settle();
+    assert.deepEqual([refused.status, counts()], [403, before], side);
+    assert.doesNotMatch(refused.text, /"(session|user|token)"/, side);
+
+    const [logins = 0, passkeys = 0] = before;
+    const added = await register({ createSession: false });
+    assert.deepEqual([added.status, counts().slice(0, 2)], [200, [logins, passkeys + 1]], side);
+    assert.doesNotMatch(added.text, /"(session|user|token)"/, side);
   }
 });
 

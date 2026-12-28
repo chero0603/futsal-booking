@@ -14,8 +14,10 @@ import {
   commonOptions,
   createBetterAuth,
   passkeyPlugin,
+  refuseRegistrationSession,
   refuseSwitched,
   sendCodeQuietly,
+  VERIFY_REGISTRATION,
 } from "./auth-common.ts";
 import { adminStore } from "./db/admins.ts";
 import type { Logger } from "./log.ts";
@@ -23,7 +25,6 @@ import { loginAudit } from "./own-audit.ts";
 import { adminModels, adminTables } from "./schema.ts";
 
 const SESSION_SEC = 12 * 60 * 60;
-const VERIFY_REGISTRATION = "/passkey/verify-registration";
 
 type AuthContext = Parameters<typeof getSessionFromCtx>[0];
 
@@ -48,9 +49,8 @@ const passkeyGuards = ({ DB, config, secrets }: AuthBindings) =>
         if (ctx.path !== "/passkey/generate-register-options" && ctx.path !== VERIFY_REGISTRATION) return;
         const current = await currentSession(ctx);
         if (!current || adminStep(current) !== "passkey") throw new APIError("UNAUTHORIZED");
-        // 登録と同時にログインさせない（新しいログインができると、登録のあとの確かめをすり抜ける）
-        const withSession = z.object({ createSession: z.unknown() }).safeParse(ctx.body).data?.createSession;
-        if (withSession || (await adminStore(DB).hasPasskey(current.user.id))) throw new APIError("FORBIDDEN");
+        refuseRegistrationSession(ctx);
+        if (await adminStore(DB).hasPasskey(current.user.id)) throw new APIError("FORBIDDEN");
       }),
       after: createAuthMiddleware(async (ctx) => {
         if (ctx.path !== VERIFY_REGISTRATION) return;

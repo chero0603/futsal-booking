@@ -24,6 +24,7 @@ import {
   createBetterAuth,
   mailQueues,
   passkeyPlugin,
+  refuseRegistrationSession,
   refuseSwitched,
 } from "./auth-common.ts";
 import { codeStore } from "./db/codes.ts";
@@ -133,6 +134,7 @@ function authHooks(
         }
       }
       await refuseSwitched(ctx, { config, secrets }, "/passkeys/add");
+      refuseRegistrationSession(ctx);
       if (PASSKEY_CHANGES.has(ctx.path)) {
         const current = await getSessionFromCtx(ctx);
         if (current && canUseEmailLogin(config, current.user)) {

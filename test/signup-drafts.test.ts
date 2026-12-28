@@ -357,6 +357,50 @@ test("登録の完了の途中に、同じブラウザの別のタブで、で�
   assert.equal(app.mails().filter(({ to, subject }) => to === NEW && subject.includes("新しい端末")).length, 1);
 });
 
+test("登録の完了の途中の、どこで、できたばかりの本人が別のタブでログインし、ログアウトまで終えても、次にほかの端末でログインされたことを知らせる。一度もログインせずに離れただけなら、知らせない", async (t) => {
+  // 端末の Cookie を、前から持っているかどうか
+  for (const isKnown of [true, false])
+    for (const isLogin of [true, false]) {
+      let [made, isHit] = [0, true];
+      for (let place = 0; isHit; place++) {
+        const app = startApp(t);
+        addMember(app);
+        const tab = app.browser();
+        if (isKnown) {
+          await signIn(app, tab);
+          await tab.post("/logout");
+        }
+        await signIn(app, tab, NEW);
+        const isMade = () => rows(app, "user", "email").some(([email]) => email === NEW);
+        let count = 0;
+        isHit = false;
+        app.hook.before = async (_, batch = []) => {
+          // 応答の後に送るメールの処理を除く
+          if (batch.some((text) => text.includes('"mailOutbox"')) || !isMade() || count++ !== place) return;
+          isHit = true;
+          app.hook.before = () => {};
+          if (isLogin) assert.equal((await signIn(app, tab, NEW)).location, "/mypage");
+          await tab.post("/logout");
+        };
+        const { status } = await tab.post("/signup", { username: "はなこ" });
+        app.hook.before = () => {};
+        await app.settle();
+        if (!isHit || status !== 200) continue;
+        made++;
+        const told = () => app.mails().filter(({ to, subject }) => to === NEW && subject.includes("新しい端末")).length;
+        const before = told();
+        assert.equal((await signIn(app, app.browser(), NEW)).location, "/mypage");
+        await app.settle();
+        assert.equal(
+          told() - before,
+          isLogin ? 1 : 0,
+          `端末の Cookie ${isKnown}・ログイン ${isLogin}（${place} 番め）`,
+        );
+      }
+      assert.ok(made > 5, String(made));
+    }
+});
+
 test("登録の完了の途中で会員がログインした後に、できた会員のログイン状態を作れなくても、その会員の画面へは移さない", async (t) => {
   t.mock.method(console, "error", () => {});
   const { app, tab, press } = await pressing(t);

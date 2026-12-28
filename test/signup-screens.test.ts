@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test, type TestContext } from "node:test";
+import { z } from "zod";
 import type { SignUpData } from "../src/domain/signup.ts";
 import { sha256 } from "../src/domain/hash.ts";
 import { type App, startApp } from "./app.ts";
@@ -61,10 +62,12 @@ async function signingUp(t: TestContext, data: SignUpData) {
   return { app, tab, tick };
 }
 
-/** 登録の途中の情報の中身 */
+/** 登録の途中の情報の中身。送るたびに変わる番号（revision）は除く */
 const draft = (app: App): unknown => {
   const row = app.db.prepare(`SELECT "value" FROM "verification" WHERE "identifier" LIKE 'signup:%'`).get();
-  return row ? JSON.parse(String(row["value"])) : null;
+  if (!row) return null;
+  const { revision: _, ...rest } = z.record(z.string(), z.unknown()).parse(JSON.parse(String(row["value"])));
+  return rest;
 };
 const toCode = async (tab: Tab, email = NEW) =>
   assert.equal((await tab.post("/signup", { ...FORM, email })).location, "/signup/verify");

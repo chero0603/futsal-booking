@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { test, type TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
+import { maskEmail } from "../src/domain/email.ts";
 import { SIGNUP_COOKIE_MAX_AGE_SEC } from "../src/domain/signup.ts";
 import { type App, startApp } from "./app.ts";
 import { answerAs, lastCode, pendingRows, rows, screen, signIn, signInWith, type Tab } from "./flows.ts";
@@ -426,6 +427,20 @@ const CHANGES: [string, (tab: Tab) => Promise<unknown>][] = [
   ["名前を直したが、アドレスに誤りがある", (tab) => tab.post("/signup", { username: "はなこ2", email: "hanako" })],
   ["アドレスを変える", (tab) => tab.post("/signup", { username: "はなこ2", email: "jiro@example.jp" })],
 ];
+/** 使っていない一時画像の数 */
+const drafts = (app: App) => [...app.icons.keys()].filter((key) => DRAFT.test(key)).length;
+/** できた会員の、アドレス・名前・画像があるか */
+const registered = (app: App) =>
+  rows(app, "user", "email", "username", "iconKey").map(([email, username, icon]) => [email, username, icon !== null]);
+/** LINE（名前は「はなこ」）で、会員登録の入力の画面まで進んだブラウザ */
+async function startedWithLine(t: TestContext) {
+  const app = startApp(t);
+  const tab = app.browser();
+  const answer = answerAs(t, { sub: "U-1", name: "はなこ" });
+  await signInWith(tab, "line");
+  answer.mock.restore();
+  return { app, tab };
+}
 /** 入力の画面に戻った人が、直した内容（画像か、名前）を見て、もう一度送り、登録を終える。画像は、使うものだけが残る */
 async function finishAgain(app: App, tab: Tab, isPhoto: boolean, at: string) {
   const drafts = [...app.icons.keys()].filter((key) => DRAFT.test(key)).length;
@@ -575,6 +590,106 @@ test("画像を選んだ登録を 2 回続けて送っても、2 つの処理が
         assert.equal([...app.icons.keys()].filter((key) => DRAFT.test(key)).length, 0, at);
       }
 });
+
+test("LINE で始めて、画像を選んだ登録を 2 回続けて送っても、2 つの処理がどう重なっても、会員が 1 人でき、画像が付いて、一時画像は残らず、完了のメールは 1 通", async (t) => {
+  for (let first = 1; first <= 14; first++)
+    for (let second = 1; second <= 14; second++) {
+      const { app, tab } = await startedWithLine(t);
+      const send = () => tab.upload("/signup", { username: "はなこ2", email: EMAIL, icon: photo() });
+      const results = await takingTurns(app, [first, second, 2], [send, send]);
+      const at = `${first}・${second}: ${results.map(({ location }) => location).join(" と ")}`;
+      assert.equal((await tab.post("/signup/verify", { otp: lastCode(app) })).location, DONE, at);
+      assert.deepEqual(registered(app), [[EMAIL, "はなこ2", true]], at);
+      assert.equal(drafts(app), 0, at);
+      assert.equal(app.mails().filter(({ subject }) => subject.includes("会員登録が完了しました")).length, 1, at);
+    }
+});
+
+const JIRO = "jiro@example.jp";
+type Edit = (tab: Tab, username: string) => Promise<unknown>;
+/** コードを送っている間（前に送った名前は username）に、別のタブで直す内容と、その後に登録される、アドレス・名前（null なら username）・画像があるか */
+const EDITS: [string, Edit, [string, string | null, boolean]][] = [
+  ["名前", (tab) => tab.post("/signup", { username: "はなこ2", email: EMAIL }), [EMAIL, "はなこ2", false]],
+  ["画像", (tab, username) => tab.upload("/signup", { username, email: EMAIL, icon: photo() }), [EMAIL, null, true]],
+  ["アドレス", (tab, username) => tab.post("/signup", { username, email: JIRO }), [JIRO, null, false]],
+  [
+    "名前と画像とアドレス",
+    (tab) => tab.upload("/signup", { username: "はなこ2", email: JIRO, icon: photo() }),
+    [JIRO, "はなこ2", true],
+  ],
+  [
+    "名前を直したが、アドレスに誤りがある",
+    (tab) => tab.post("/signup", { username: "はなこ2", email: "hanako" }),
+    [EMAIL, "はなこ2", false],
+  ],
+  [
+    "画像を選んだが、名前に誤りがある",
+    (tab) => tab.upload("/signup", { username: "", email: EMAIL, icon: photo() }),
+    [EMAIL, null, true],
+  ],
+];
+/** 最後に email へ届いたコード */
+const codeTo = (app: App, email: string) =>
+  /\d{6}/.exec(app.mails().findLast(({ to }) => to === email)?.subject ?? "")?.[0];
+/** コードの画面に進める人は、そのまま、入力の画面に戻された人は、見えている内容のまま送って、出ているアドレスに届いたコードで、登録を終える */
+async function finishShown(app: App, tab: Tab, at: string) {
+  if ((await tab.get("/signup/verify")).location === "/signup") {
+    const { text } = await tab.get("/signup");
+    const iconVersion = /name="iconVersion" value="([a-f0-9]{64})"/.exec(text)?.[1];
+    const shown = / value="([^"]*)"/.exec(/<input[^>]* name="username"[^>]*>/.exec(text)?.[0] ?? "")?.[1] ?? "";
+    const again = { username: shown, email: EMAIL, ...(iconVersion ? { iconVersion } : {}) };
+    assert.equal((await tab.post("/signup", again)).location, "/signup/verify", at);
+  }
+  // 画面のアドレスは、伏せてある
+  const { text } = await tab.get("/signup/verify");
+  const email = [EMAIL, JIRO].find((each) => text.includes(`${maskEmail(each)} に6桁`)) ?? assert.fail(text);
+  // 前に入れたアドレスに届いたコードでは、いまのアドレスの会員はできない
+  const old = codeTo(app, EMAIL);
+  if (email === JIRO && old) {
+    const wrong = await tab.post("/signup/verify", { otp: old });
+    assert.deepEqual([wrong.location, registered(app)], [null, []], at);
+  }
+  assert.equal((await tab.post("/signup/verify", { otp: codeTo(app, email) ?? assert.fail(at) })).location, DONE, at);
+  await app.settle();
+}
+
+/** 途中の情報を残した後に、コードを送り始めたところ（会員のアドレスかを見る） */
+const SENDING = /^SELECT 1 AS "ok" FROM "user"/;
+for (const how of ["送っている", "送り直している"] as const)
+  test(`LINE で始めた登録で、コードを${how}間の、どの問い合わせの直前に、別のタブで入力を直しても、直した内容で登録される`, async (t) => {
+    // LINE の名前のままのときと、直したとき
+    for (const username of ["はなこ", "はな"])
+      for (const [name, edit, [email, renamed, isIconed]] of EDITS) {
+        let [place, isHit, tried] = [0, true, 0];
+        for (; isHit; place++) {
+          const { app, tab } = await startedWithLine(t);
+          const enter = () => tab.post("/signup", { username, email: EMAIL });
+          if (how === "送り直している") {
+            await enter();
+            app.db.exec('DELETE FROM "throttle"');
+          }
+          let [count, isSending] = [0, false];
+          isHit = false;
+          app.hook.before = async (sql) => {
+            if (count++ < place) return void (isSending ||= SENDING.test(sql));
+            isHit = true;
+            app.hook.before = () => {};
+            await edit(tab, username);
+          };
+          await (how === "送っている" ? enter() : tab.post("/signup/resend"));
+          app.hook.before = () => {};
+          if (!isHit) break;
+          const at = `${username}・${name}（${place} 番め）`;
+          await finishShown(app, tab, at);
+          assert.deepEqual([registered(app).length, drafts(app)], [1, 0], at);
+          // 送り始める前に別のタブで直したものは、この送信の内容の方が、後になることがある
+          if (!isSending) continue;
+          tried++;
+          assert.deepEqual(registered(app), [[email, renamed ?? username, isIconed]], at);
+        }
+        assert.ok(tried > 2, `${username}・${name}: ${place} か所のうち ${tried} か所`);
+      }
+  });
 
 test("登録の完了の前に、同じメールアドレスの会員がほかで先にできていたら、会員を作らずに知らせ、途中の情報を消す", async (t) => {
   const { app, tab } = await signingUp(t);

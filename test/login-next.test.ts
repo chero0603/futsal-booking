@@ -104,8 +104,13 @@ test("本人を確かめた直後に「戻る」を押すと、1 回で、アド
   assert.equal(page.location, null, "選んだ枠の画面へ進ませない");
   const link = /<a class="btn" href="([^"]+)">次へ進む/.exec(page.text)?.[1]?.replaceAll("&amp;", "&");
   const source = readFileSync(new URL("../src/client/confirmed.client.js", import.meta.url), "utf8");
-  /** ブラウザの、履歴の中のこの画面。印（state）は、読み直しても残る */
-  const entry = () => {
+  /**
+   * ブラウザの、履歴の中のこの画面（1 番め）。印（state）は、読み直しても残る。isTelling は、どの画面から来たかを教えるブラウザか。そのとき、開き方に
+   * 添える from は、来た画面の番号
+   */
+  const entry = (isTelling = false) => {
+    const activation: { from: { index: number } | null } = { from: null };
+    const come = (from: number | null) => (activation.from = from === null ? null : { index: from });
     const done: string[] = [];
     const history: { state: unknown; [name: string]: unknown } = {
       state: null,
@@ -119,8 +124,10 @@ test("本人を確かめた直後に「戻る」を押すと、1 回で、アド
     return {
       done,
       /** 画面を読み込む。type は、開き方。スクリプトの後に、ブラウザが画面を出す */
-      load: (type: string) => {
+      load: (type: string, from: number | null = null) => {
+        come(from);
         runInNewContext(source, {
+          ...(isTelling ? { navigation: { activation, currentEntry: { index: 1 } } } : {}),
           performance: { getEntriesByType: () => [{ type }] },
           history,
           location: { replace: (to: string) => done.push(to) },
@@ -133,7 +140,10 @@ test("本人を確かめた直後に「戻る」を押すと、1 回で、アド
         show({ persisted: false });
       },
       /** 読み込まずに、前に開いた画面をそのまま出す（bfcache） */
-      restore: () => show({ persisted: true }),
+      restore: (from: number | null = null) => {
+        come(from);
+        show({ persisted: true });
+      },
     };
   };
   for (const type of ["navigate", "reload"]) {
@@ -151,6 +161,23 @@ test("本人を確かめた直後に「戻る」を押すと、1 回で、アド
   kept.restore();
   kept.restore();
   assert.deepEqual(kept.done, ways, "ブラウザが、画面を残していたとき");
+
+  // 来た画面を教えるブラウザ。「戻る」の後に、履歴の一覧から、この画面を飛ばして、選んだ枠の画面（2 番め）へ進んでいても、「戻る」1 回で戻る。
+  // 教えないとき（ほかのサイトから来たなど。null か -1）は、印で見分ける
+  for (const [froms, expected] of [
+    [
+      [2, 2, 0, 2],
+      ["前の画面", "前の画面", "次の画面", "前の画面"],
+    ],
+    [[null, -1, null], ways],
+  ] as const) {
+    const [read, left] = [entry(true), entry(true)];
+    for (const from of froms) read.load("back_forward", from);
+    assert.deepEqual(read.done, expected, froms.join());
+    left.load("back_forward", froms[0]);
+    for (const from of froms.slice(1)) left.restore(from);
+    assert.deepEqual(left.done, expected, `${froms.join()}（ブラウザが、画面を残していたとき）`);
+  }
 });
 
 test("本人を確かめた後に、別のアドレスにコードを送り、入れないまま 10 分を過ぎたら、ログイン画面からやり直す。前のアドレスのままは進まない", async (t) => {
