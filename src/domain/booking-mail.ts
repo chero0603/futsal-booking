@@ -158,6 +158,32 @@ export const eventCanceledMail = (config: AppConfig, v: EventMail, period: Perio
   pushed(config, CANCELED, canceledLines(v, eventLines(v, period), to), v, period);
 
 /**
+ * 施設が、申し込んだ人にまとめて送る連絡（event-message.ts）。subject と body は、施設の人が書いた文。件名も書かれるので、件名のリンクも
+ * 開けない形にする
+ */
+export const eventMessageMail = (
+  config: AppConfig,
+  v: EventMail,
+  period: Period,
+  { subject, body }: { subject: string; body: string },
+) =>
+  notice(
+    config,
+    unlinked(subject),
+    `${v.facility}から、次のイベントに申し込んだ方への連絡です。\n\n${eventLines(v, period)}\n${body}\n\n` +
+      `ご不明な点は、${contact(v)}へご連絡ください。`,
+  );
+
+/**
+ * 全員に送り終える前に、イベントが中止されたとき、まだ送っていない連絡の、件名と本文の頭に書き足す文（src/infra/db/events.ts）。中止の知らせより
+ * 後に届くので、「予定どおり開きます」のような連絡を、中止の取り消しと間違えないようにする
+ */
+export const BEFORE_CANCEL = {
+  subject: "（中止になる前の連絡）",
+  text: "このイベントは、中止になりました。次の文は、中止になる前に、施設が書いた連絡です。\n\n",
+};
+
+/**
  * いくつもの回をまとめて中止したときのメールと通知で、その人の回を書く所。人によって違うので、送信待ちに入れるときに、weeks の文に置き換える
  * （src/infra/db/events.ts）
  */
