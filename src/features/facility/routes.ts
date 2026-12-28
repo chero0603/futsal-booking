@@ -15,6 +15,7 @@ import { type Facility, memberUntilOf, onFacility, slotPath, visitorOf } from ".
 import { inApp } from "../../http/in-app.ts";
 import { render } from "../../http/render.ts";
 import { boardOf, dayId } from "../../http/schedule.ts";
+import { datesText } from "../../http/views/whole.ts";
 import { againOf } from "./again.ts";
 import { events } from "./events.ts";
 import { askedSlot, chosenSlot } from "./slot.ts";
@@ -95,7 +96,7 @@ facility.get(
       lost: lostOf(c),
       slot: chosen?.panel ?? null,
       again: who && (await againOf(c, found, who, now)),
-      period: `${dayText(from)}〜${dayText(addDays(from, WEEK - 1))}`,
+      period: datesText(dayText(from), dayText(addDays(from, WEEK - 1))),
       previous: from > today ? linkTo(previous) : null,
       next: next <= last ? linkTo(next) : null,
       board,

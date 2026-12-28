@@ -8,7 +8,7 @@ import { alert, type Html, openedBy } from "../../http/views/layout.ts";
 import { type Push, pushOffer } from "../../http/views/push.ts";
 
 /** 札の状態の 1 つ */
-export type State = { icon: IconName; text: string };
+export type State = { icon: IconName; text: Html | string };
 type Row = AfterBooking & {
   id: string;
   /** コートか、イベントの種類の絵 */
@@ -19,7 +19,7 @@ type Row = AfterBooking & {
   /** 施設のページ。公開していなければ null */
   page: string | null;
   /** コートか、申し込んだイベントの名前と人数 */
-  what: string;
+  what: Html | string;
   price: string;
   code: string;
   /** 受付済み・取り消し済み・開催決定など */
@@ -61,7 +61,7 @@ type Wait = {
   /** イベントのページ。施設を公開していなければ null */
   page: string | null;
   /** イベントの名前と人数 */
-  what: string;
+  what: Html;
   /** いまの空き */
   opening: string;
   /** 申し込む画面。空きが無ければ null */

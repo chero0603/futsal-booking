@@ -27,7 +27,7 @@ const row = (v: Row) => html`<li>
 <div class="full" id="n-${v.id}"><a href="${v.href}">${v.name}</a>${v.hidden ? html` <span class="tag">表に出さない</span>` : ""}</div>
 <span class="full">${v.place}</span>
 <span>${v.count}</span>
-<span><span class="keep">${v.status}</span>${v.waiting ? html`　<span class="keep">待ち ${v.waiting}</span>` : ""}</span>
+<span><span class="unit">${v.status}</span>${v.waiting ? html`　<span class="unit">待ち ${v.waiting}</span>` : ""}</span>
 ${v.copy ? html`<div class="do"><a class="btn btn-small" href="${v.copy}" aria-describedby="n-${v.id}">複製する</a></div>` : ""}
 </li>`;
 const listOf = (rows: Row[], none: string) =>

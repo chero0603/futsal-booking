@@ -217,7 +217,7 @@ test("ログインした会員は、名前と人数を確かめて登録する�
     [`${WHEN} うみ・ エンジョイ個サル（3人） 空きが出たら、メールで知らせます。 待つのをやめる`, []],
   ]);
   assert.match(plain(list.text), /キャンセル待ち .* 予約 これからの予約はありません。/);
-  assert.ok(list.text.includes(`<a href="${page(id)}">エンジョイ個サル（3人）</a>`));
+  assert.ok(list.text.includes(`<a href="${page(id)}">エンジョイ個サル<span class="unit">（3人）</span></a>`));
   assert.doesNotMatch((await tab.get("/reservations?view=past")).text, /<h2>/);
   // 登録した後は、イベントのページで、登録済みと分かる
   const after = await tab.get(page(id));

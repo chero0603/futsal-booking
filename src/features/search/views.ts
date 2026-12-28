@@ -30,10 +30,11 @@ function dayItem({ top, label, note, href, current }: DayPick) {
 
 // ---------- ホーム（参加する） ----------
 
-/** 回の札。time は時刻（スクールと大会は、日にちも）、title は施設（スクールと大会は、イベントの名前）、place は行き方など */
+/** 回の札。day は日にち（個人参加は、1 日分だけを並べるので空）、title は施設（スクールと大会は、イベントの名前）、place は行き方など */
 export type JoinCard = {
   href: string;
-  time: string;
+  day: string;
+  hours: string;
   title: string;
   place: string;
   level: Sign | null;
@@ -43,7 +44,7 @@ export type JoinCard = {
   price: string;
 };
 const joinCard = (card: JoinCard) => html`<li><a href="${card.href}">
-<span class="ends"><strong>${card.time}</strong>${
+<span class="ends"><strong>${card.day} <span class="keep">${card.hours}</span></strong>${
   card.level ? html`<span class="with-sign">${signIcon(card.level.id)}${card.level.label}</span>` : ""
 }</span>
 <b>${card.title}</b>

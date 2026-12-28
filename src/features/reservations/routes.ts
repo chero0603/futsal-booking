@@ -1,6 +1,7 @@
 // お客さんが、自分の予約を見て、取り消す（docs/booking.md「予約の一覧」）。イベントのキャンセル待ちも、ここで見て、申し込むか、やめる
 // （「キャンセル待ち」）。進めるのは、ログインするか、メールアドレスを確かめた人だけ
 import { Hono } from "hono";
+import { html } from "hono/html";
 import { canCancel, checkCancel, codeText, isActive } from "../../domain/booking.ts";
 import { chargeText } from "../../domain/cancel-fee.ts";
 import { yen } from "../../domain/court-rate.ts";
@@ -23,6 +24,7 @@ import { afterBooking, cancelOf, onOwn, type Own } from "../../http/own-booking.
 import { pushOf } from "../../http/push.ts";
 import { render } from "../../http/render.ts";
 import { RESERVATIONS, WAITING } from "../../http/session.ts";
+import { amountNote, enteredView } from "../../http/views/whole.ts";
 import { cancelBody, listBody, type State } from "./views.ts";
 
 export const reservations = new Hono<AppEnv>();
@@ -45,7 +47,7 @@ const heldOf = (event: NonNullable<Own["event"]>): State =>
 function statesOf({ status, cancelFee, event, startAt }: Own, now: Date): State[] {
   if (!isActive(status)) {
     const label = status === "canceled" ? "取り消し済み" : "来店なし";
-    return [{ icon: "close", text: `${label}（キャンセル料 ${yen(cancelFee ?? 0)}）` }];
+    return [{ icon: "close", text: html`<span>${label}${amountNote("キャンセル料", yen(cancelFee ?? 0))}</span>` }];
   }
   const held: State[] = event && now < startAt ? [heldOf(event)] : [];
   return status === "arrived" ? [{ icon: "check", text: "受付済み" }, ...held] : held;
@@ -70,7 +72,7 @@ function rowOf(c: C, booking: Own, now: Date, isPast: boolean) {
     hours: periodParts(booking).hours,
     facility: booking.facility,
     page,
-    what: booking.what,
+    what: event ? enteredView(event.name, booking.what.slice(event.name.length)) : booking.what,
     price: yen(booking.price),
     code: codeText(booking.code),
     states: statesOf(booking, now),
@@ -105,7 +107,7 @@ function waitOf(wait: Wait) {
     ...periodParts(wait),
     facility: wait.facility,
     page: slug && eventPath(facility, event),
-    what: `${wait.name}（${people}${unit}）`,
+    what: enteredView(wait.name, `（${people}${unit}）`),
     opening,
     entry,
     stop: `${WAITS}/${eventId}/stop`,

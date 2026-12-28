@@ -10,7 +10,7 @@ import { type Checked, FIELDS } from "./week-rows.ts";
 type Link = { href: string; label: string };
 const LEAD = html`<p>選んだ週のイベントと休業を、同じ曜日と時間で、ほかの週にまとめて作ります。申し込んだ人は写りません。お客さんに、メールは送りません。</p>`;
 /** もとの週に予約があるときの案内。無ければ出さない。week は、週の呼び方 */
-type Bookings = { week: string; count: number; ledger: string };
+type Bookings = { week: Html | string; count: number; ledger: string };
 const bookingsNote = ({ week, count, ledger }: Bookings) =>
   count
     ? html`<p class="callout">${week}には、予約が ${count} 件あります。予約は複製しません。毎週同じお客さんの予約は、台帳でその予約の「複製する」を押し、「毎週くり返す」で回数を選んでください。<br><a href="${ledger}">台帳を開く</a></p>`
@@ -25,14 +25,14 @@ export const weekBody = (v: {
   notice: string | null;
   errors: FieldError[];
   from: string;
-  period: string;
+  period: Html;
   isNow: boolean;
   previous: string | null;
   next: string | null;
   amount: string | null;
   canceled: number;
   bookings: Bookings;
-  weeks: { id: string; label: string; checked: boolean }[];
+  weeks: { id: string; label: Html; checked: boolean }[];
   runs: (Link & { text: string })[];
   back: string;
 }): Html => html`
@@ -126,7 +126,7 @@ export function checkBody(v: {
   bad: Checked[];
   badText: string;
   goodText: string;
-  weeks: { label: string; entries: Checked[] }[];
+  weeks: { label: Html; entries: Checked[] }[];
   bookings: Bookings;
   rest: string | null;
   left: string | null;

@@ -29,6 +29,7 @@ import {
   type Form,
   FRIDAY,
   h,
+  joined,
   names,
   NO_DATE,
   NOT_LENT,
@@ -90,7 +91,7 @@ test("前と次の週へ移れる。過ぎた週は見るだけで、空きを�
   const { tab } = await opened(t);
   const period = async (query: string) => {
     const { text } = await tab.get(`${TOP}/schedule${query}`);
-    return [names(text, /<strong>([^<]*)<\/strong>/g)[0], names(text, /<li class="(free) /g).length > 0];
+    return [names(joined(text), /<strong>([^<]*)<\/strong>/g)[0], names(text, /<li class="(free) /g).length > 0];
   };
   assert.deepEqual(await period(""), ["12月23日〜12月29日", true]);
   assert.deepEqual(await period("?date=2026-12-22"), ["12月16日〜12月22日", false]);
@@ -767,7 +768,7 @@ test("入れる日は、日付の欄で選び直せて、見出しと表も、�
   const shown = (res: Awaited<ReturnType<Tab["get"]>>) => {
     const panel = panelOf(res.text);
     const [close] = names(panel, /<a class="btn btn-small" href="([^"]*)">閉じる</g);
-    const [period] = names(res.text, /<strong>([^<]*)<\/strong>/g);
+    const [period] = names(joined(res.text), /<strong>([^<]*)<\/strong>/g);
     return [screen(res).values["date"], names(panel, /<h2>([^<]*)</g)[0], close, period];
   };
   const link = (date: string) => `${TOP}/schedule?date=${date}#d-${date}`;
@@ -908,7 +909,7 @@ test("取り消すときは、お客さんの連絡か施設の都合かのボ�
   ]);
   assert.equal((await press(tab, first, "お客さんの連絡で、規定どおり取り消す")).location, `${first}#d-${FRIDAY}`);
   const done = await tab.get(first);
-  assert.match(panelOf(done.text), /取り消した予約です。キャンセル料は、8,000円です。/);
+  assert.match(joined(panelOf(done.text)), /取り消した予約です。キャンセル料は、8,000円です。/);
   assert.doesNotMatch(panelOf(done.text), /<button|「今日」/, "取り消した予約は、もう変えられない");
   assert.deepEqual(
     cells(done.text).filter((cell) => cell),
@@ -930,7 +931,7 @@ test("取り消すときは、お客さんの連絡か施設の都合かのボ�
   const third = await book(tab, { name: "鈴木 花子" });
 
   await press(tab, second, "施設の都合で、0円で取り消す");
-  assert.match(panelOf((await tab.get(second)).text), /取り消した予約です。キャンセル料は、0円です。/);
+  assert.match(joined(panelOf((await tab.get(second)).text)), /取り消した予約です。キャンセル料は、0円です。/);
   await app.settle();
   assert.equal(app.mails().length, before + 1, "アドレスの無い予約では送らない");
   await press(tab, third, "お客さんの連絡で、0円で取り消す");
@@ -977,7 +978,7 @@ test("取り消した予約は、その日の表の下に、時刻の順に、�
   const day = await schedule("&view=day");
   assert.deepEqual([canceledOn(day), links(day)[1]], [canceledOn(week), `${late}?view=day#d-${FRIDAY}`]);
   const picked = (await tab.get(late)).text;
-  assert.match(panelOf(picked), /取り消した予約です。キャンセル料は、8,000円です。/);
+  assert.match(joined(panelOf(picked)), /取り消した予約です。キャンセル料は、8,000円です。/);
   const current = (html: string) => names(html, /<li id="c-[^"]*"><a href="([^"#]*)[^"]*" aria-current="true"/g);
   assert.deepEqual([current(picked), current(week), current((await tab.get(kept)).text)], [[late], [], []]);
   // 来なかった予約は、表に残る
@@ -1174,7 +1175,7 @@ test("料金をすべて消した後も、選んだ予約の内容は出る。�
   await press(tab, moved, "施設の都合で、0円で取り消す");
   await press(tab, canceled, "施設の都合で、0円で取り消す");
   const left = (await tab.get(canceled)).text;
-  assert.match(panelOf(left), /取り消した予約です。キャンセル料は、0円です。/);
+  assert.match(joined(panelOf(left)), /取り消した予約です。キャンセル料は、0円です。/);
   assert.equal(canceledOn(left)?.length, 2, "取り消した予約だけの週も、表の下に出す");
   const { text } = await tab.get(`${TOP}/schedule?date=2027-01-08`);
   assert.match(text, /コートと料金を足すと、ここに台帳が出ます。/);

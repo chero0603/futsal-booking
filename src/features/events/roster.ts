@@ -5,7 +5,7 @@ import { canceledMail } from "../../domain/booking-mail.ts";
 import { yen } from "../../domain/court-rate.ts";
 import { countsText } from "../../domain/entry.ts";
 import { canChange, isAccepting } from "../../domain/event-status.ts";
-import { periodText } from "../../domain/schedule.ts";
+import { periodParts } from "../../domain/schedule.ts";
 import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { type Event, openedNotice } from "../../http/events.ts";
@@ -22,6 +22,7 @@ import {
 } from "../../http/ledger.ts";
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
+import { whenText } from "../../http/views/whole.ts";
 import { cancelEntryBody } from "./views.ts";
 
 export const roster = new Hono<AppEnv>();
@@ -112,7 +113,7 @@ function cancelPage(c: C, o: OpenedFacility, { event, entry }: { event: Event; e
   const body = cancelEntryBody({
     name: customerText(entry.name, " 様"),
     event: event.name,
-    when: periodText(event),
+    when: whenText(periodParts(event)),
     people: countsText(event, o.facility.kinds, entry.counts),
     price: yen(entry.price),
     error: error ?? null,

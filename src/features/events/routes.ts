@@ -7,7 +7,7 @@ import { contentChange, countError, EVENT_TYPES, type EventContent } from "../..
 import { canChange, canMove, countText, isAccepting, isDecided, statusText } from "../../domain/event-status.ts";
 import { signsOf } from "../../domain/event-signs.ts";
 import { timeOf } from "../../domain/jst.ts";
-import { periodParts, periodText, placeText } from "../../domain/schedule.ts";
+import { periodParts, placeText } from "../../domain/schedule.ts";
 import { isInsider } from "../../domain/tenant.ts";
 import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
@@ -18,6 +18,7 @@ import { eventLink, movedTo, onOpenEvent, onViewedEvent, opened, shownKinds, vie
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
 import { confirmBody } from "../../http/views/pages.ts";
+import { whenText } from "../../http/views/whole.ts";
 import { CHOICES, contentForm, contentValues, errorList, type Values } from "./forms.ts";
 import { endedBody, eventsBody } from "./list-views.ts";
 import { newEntry } from "./new-entry.ts";
@@ -139,7 +140,7 @@ function editPage(c: C, o: OpenedFacility, event: Event, v: Outcome) {
   const body = editBody({
     action: `${eventLink(o, event.id)}/edit`,
     back: eventLink(o, event.id),
-    when: periodText(event),
+    when: whenText(periodParts(event)),
     place: placeOf(event),
     choices: canMove(event, new Date()) ? placeChoices(o, event) : null,
     version: String(event.version),
@@ -230,7 +231,7 @@ async function cancelPage(c: C, o: OpenedFacility, event: Event, notice: string 
     heading: `「${event.name}」を中止しますか？`,
     notice,
     lines: [
-      periodText(event),
+      whenText(periodParts(event)),
       placeOf(event),
       ...(isDecided(event) ? ["開催決定と出している回です。"] : []),
       `中止すると、申し込んだ全員${waitingText(event, new Date()) && "と、待っている全員"}にメールが届き、キャンセル料は 0円になります。`,

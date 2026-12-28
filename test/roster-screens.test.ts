@@ -10,7 +10,7 @@ import { type App } from "./app.ts";
 import { beforeBatch } from "./d1.ts";
 import { create, filled, idOf, make, seen } from "./events.ts";
 import { button, press, rows, screen, type Tab } from "./flows.ts";
-import { book, FRIDAY, h, names, NOW, opened, plain, TOP } from "./ledger.ts";
+import { book, FRIDAY, h, joined, names, NOW, opened, plain, TOP } from "./ledger.ts";
 import { facts } from "./reserve.ts";
 
 const TARO = { userId: null, email: "taro@example.jp", name: "山田 太郎", phone: "09000000001" };
@@ -77,7 +77,7 @@ test("名簿で、受付・来なかった・元に戻すができる。押し�
   const row = async (id: string) => {
     const html = (await tab.get(path)).text;
     const found = new RegExp(`<li id="e-${id}"[^>]*>(.*?)</li>`, "s").exec(html)?.[1] ?? assert.fail("行が無い");
-    const [state = null] = names(found, /<form [^>]*><strong>([^<]*)</g);
+    const [state = null] = names(joined(found), /<form [^>]*><strong>([^<]*)</g);
     return [state, ...names(found, /<button [^>]*>([^<]*)</g), ...names(found, /<a [^>]*>([^<]*)</g)];
   };
   assert.deepEqual(await row(taro), [null, "取り消す"], "前の日までは、受け付けない");

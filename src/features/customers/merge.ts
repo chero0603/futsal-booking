@@ -14,7 +14,7 @@ import {
   type Twin,
   type Use,
 } from "../../domain/customer-merge.ts";
-import { longDate, periodText } from "../../domain/schedule.ts";
+import { longDate, periodParts } from "../../domain/schedule.ts";
 import { visitSummary } from "../../domain/visit.ts";
 import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
@@ -22,6 +22,7 @@ import { sentValues } from "../../http/forms.ts";
 import { eventLink, opened } from "../../http/ledger.ts";
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
+import { whenText } from "../../http/views/whole.ts";
 import { baseOf } from "./list.ts";
 import { blockedBody, membersBody, mergeBody, PEOPLE } from "./merge-views.ts";
 
@@ -113,7 +114,7 @@ const typedOf = (o: OpenedFacility, pair: Pair) =>
 const eventsOf = (o: OpenedFacility, pair: Pair, shared: ReturnType<typeof sharedEvents>) =>
   shared.map(({ event, eventId, startAt, endAt, entries }) => ({
     name: event,
-    when: periodText({ startAt, endAt }),
+    when: whenText(periodParts({ startAt, endAt })),
     links: entries.map((entry, i) => ({
       href: `${eventLink(o, eventId)}#e-${entry}`,
       label: `${PEOPLE[i]}（${pair[i]?.name} 様）の申し込みを見る`,

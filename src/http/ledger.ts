@@ -1,5 +1,6 @@
 // スタッフが毎日使う画面（台帳・「今日」・イベント・お客さん）で、いっしょに使うもの（施設と予約を開く、台帳の表で動かした先、
 // コートの名前とふさがり、予約の状態、受付、スタッフが取り消すときの側とキャンセル料、見られる日）
+import { html } from "hono/html";
 import { z } from "zod";
 import { type Canceler, isActive } from "../domain/booking.ts";
 import { feeAt } from "../domain/cancel-fee.ts";
@@ -12,6 +13,8 @@ import type { C } from "./context.ts";
 import type { Event } from "./events.ts";
 import { sentValues } from "./forms.ts";
 import { type OpenedFacility, openFacility } from "./staff.ts";
+import type { Html } from "./views/layout.ts";
+import { amountNote } from "./views/whole.ts";
 
 type Run = (c: C, o: OpenedFacility) => Response | Promise<Response>;
 const openedFor =
@@ -68,9 +71,13 @@ export const arrivedText = ({ arrivedBy }: Pick<Booking, "arrivedBy">) =>
   arrivedBy === "customer" ? "受付済み（QR）" : "受付済み";
 
 /** 受付をしたか、取り消した予約の状態の文。キャンセル料が決まっていれば、それも書く。受付の前なら null */
-export function stateOf({ status, cancelFee, arrivedBy }: Pick<Booking, "status" | "cancelFee" | "arrivedBy">) {
+export function stateOf({
+  status,
+  cancelFee,
+  arrivedBy,
+}: Pick<Booking, "status" | "cancelFee" | "arrivedBy">): Html | string | null {
   if (isActive(status)) return status === "arrived" ? arrivedText({ arrivedBy }) : null;
-  return `${status === "canceled" ? "取り消し" : "来なかった"}（キャンセル料 ${yen(cancelFee ?? 0)}）`;
+  return html`${status === "canceled" ? "取り消し" : "来なかった"}${amountNote("キャンセル料", yen(cancelFee ?? 0))}`;
 }
 
 // ---------- 受付と、スタッフの取り消し（予約と、イベントの申し込みで使う） ----------
