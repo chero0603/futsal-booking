@@ -105,37 +105,25 @@ const nameOf = (word) => word.split("/").at(-1);
 const isRead = (word) =>
   isShell(word) || /^(?:echo|printf|rm|rmdir|git|gh|np[mx]|find|trap|eval|[ef]?grep|rg)$/.test(nameOf(word));
 
-/** words の先頭のオプションを飛ばした残り。値を取るオプションかは読み分けず、値があるときと無いときの、両方の残りを返す */
-function afterOptions(words) {
-  const starts = new Set([0]);
-  for (const i of starts) if (words[i]?.startsWith("-")) starts.add(i + 1).add(i + 2);
-  return [...starts].filter((i) => i < words.length && !words[i].startsWith("-")).map((i) => words.slice(i));
-}
-/**
- * 単純コマンドが、拒否の規則に当たるか。規則は先頭から照合するので、書いたままのほかに、版（wrangler@4）と、wrangler の 1 つ目と 2 つ目の
- * サブコマンドの前・npm の run の前後のオプションを除いた形でも当てる（余分に当たっても、断るだけですむ。#245）
- */
-function isDeniedCommand([first, ...rest]) {
-  const cmd = first.replace(/^(wrangler2?|cf)@.*$/, "$1");
-  const forms = [
-    [first, ...rest],
-    [cmd, ...rest],
-  ];
-  if (cmd === "wrangler")
-    for (const [sub, ...left] of afterOptions(rest))
-      forms.push([cmd, sub, ...left], ...afterOptions(left).map((next) => [cmd, sub, ...next]));
-  if (cmd === "npm")
-    for (const [run, ...left] of afterOptions(rest))
-      if (/^(?:run(?:-script)?|rum|urn)$/.test(run))
-        forms.push(...afterOptions(left).map((script) => ["npm", "run", ...script]));
-  return [...new Set(forms.map((words) => words.join(" ")))].some((plain) => isDenied(plain));
+/** 単純コマンドが、拒否の規則に当たるか。空白や改行のある引数（複数行の SQL など）も 1 語と読めるように、それを除いた形でも当てる */
+const isDeniedCommand = (words) =>
+  isDenied(words.join(" ")) || isDenied(words.map((word) => word.replace(/\s/g, "_") || "_").join(" "));
+
+/** npm などの exec（npm では x とも書ける）の位置。無いか、前にオプションとその値のほかの語があれば 0 */
+function execAt(words) {
+  const at = /^(?:npm|pnpm|yarn)$/.test(words[0]) ? words.findIndex((word) => word === "exec" || word === "x") : 0;
+  const isOption = (i) => words[i].startsWith("-");
+  return at > 0 && words.slice(1, at).every((_, i) => isOption(i + 1) || isOption(i)) ? at : 0;
 }
 
 /** 次の語が、テストの名前に当てる文になるオプション（node --test） */
 const TEST_NAME = /^--test-(?:name|skip)-pattern$/;
-/** 値をつないだオプションの読み分けを、何回までするか（並べると、掛け算で増える） */
+/** 値をつないだオプションの読み分けと、オプションの後の npm の exec の先を読むことを、合わせて何回までするか（並べると、重くなる） */
 const MAX_READINGS = 100;
 let readings = 0;
+const countReading = () => {
+  if (++readings > MAX_READINGS) block("コマンドが長く、確かめきれません。分けて書いてください。");
+};
 
 function check(words, files) {
   files.forEach(checkPath);
@@ -168,7 +156,7 @@ function check(words, files) {
     words.splice(0, next).forEach(checkPath);
     // 値をつないだオプション（--chdir=/srv/git など）が、コマンドに見えた。その先にあるコマンドも見る
     if (words[0].startsWith("-")) {
-      if (++readings > MAX_READINGS) block("コマンドが長く、確かめきれません。分けて書いてください。");
+      countReading();
       const [option, ...rest] = words;
       return [
         [nameOf(option), ...rest],
@@ -180,12 +168,11 @@ function check(words, files) {
   }
   if (!words.length) return;
   const cmd = words[0];
-  // npm の exec（x とも書ける）は、ほかのコマンドを包む。前にオプションがあっても、その先を見る
-  const execs = /^(?:npm|pnpm|yarn)$/.test(cmd)
-    ? afterOptions(words.slice(1)).filter(([sub]) => sub === "exec" || sub === "x")
-    : [];
-  const shellInExec = execs.map(([, ...left]) => check(["exec", ...left], [])).some(Boolean);
-  if (execs.length && words[1] === "exec") return shellInExec;
+  // npm の exec は、ほかのコマンドを包むので、その先を見る
+  const exec = execAt(words);
+  if (exec && words[1] !== "exec") countReading();
+  const shellInExec = exec > 0 && check(["exec", ...words.slice(exec + 1)], []);
+  if (exec && words[1] === "exec") return shellInExec;
   if (isShell(cmd)) {
     const flag = words.findIndex((w) => /^-[a-zA-Z]*c/.test(w));
     if (flag >= 0 && words[flag + 1]) {

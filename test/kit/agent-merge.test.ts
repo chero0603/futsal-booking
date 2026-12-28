@@ -201,6 +201,9 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     // サブコマンドの途中のオプション
     "wrangler d1 -c wrangler.jsonc delete DB",
     "npx wrangler@latest r2 --env production bucket delete X",
+    // 値に空白や改行のある引数
+    "npx wrangler -c 'my dir/wrangler.jsonc' deploy",
+    'npx wrangler d1 execute DB --remote --command "delete from a;\ndelete from b"',
     // npm の exec の前のオプションと、exec の別の名前
     "npm -s exec -- wrangler deploy",
     "npm --prefix . exec wrangler@latest deploy",
@@ -412,6 +415,34 @@ cp.execFileSync=(cmd,args)=>{
 };
 require("node:module").syncBuiltinESMExports();
 `;
+
+test("AI のフックは、オプションを付けた形を長く並べても、時間切れ（操作が進む）より先に答える。ふだんの形は、並べても断らない", {
+  concurrency: true,
+}, (t) => {
+  const check = (name: string, command: string, decision: "deny" | "allow") => {
+    t.test(name, async () => {
+      const input = JSON.stringify({ tool_name: "Bash", tool_input: { command } });
+      // 時間切れは、Codex で 15 秒、Claude Code と Copilot で 30 秒（設定の timeout）
+      const r = await runAsync("node", [join(root, ".claude/hooks/merge-gate.mjs")], { input, timeout: 10_000 });
+      assert.equal(r.status, 0, r.stderr || "10 秒で終わらない");
+      assert.equal(/"permissionDecision":"deny"/.test(r.stdout) ? "deny" : "allow", decision);
+      assert.doesNotMatch(r.stdout, /関門を実行できません/);
+    });
+  };
+  for (const [before, repeated, after] of [
+    ["", "npm -a x exec ", "true; git push origin main"],
+    ["wrangler ", "-a x ", "deploy"],
+    ["wrangler ", "-a x ", "types; git push origin main"],
+    ["wrangler d1 ", "-a x ", "delete DB"],
+    ["sudo ", "wrangler -a ", "types; git push origin main"],
+    ["npm ", "-a run ", "check; git push origin main"],
+    ["npm run ", "-a x ", "deploy"],
+  ] as const)
+    for (const count of [20, 1000])
+      check(`deny: ${before}(${repeated})x${count} ${after}`, before + repeated.repeat(count) + after, "deny");
+  for (const usual of ["npm exec -- tsc", "npx tsc", "npm x -- biome check", "npm run -s check"])
+    check(`allow: ${usual} x50`, Array.from({ length: 50 }, () => usual).join(" && "), "allow");
+});
 
 test("フックが無くても最新の審査・検査・PR CI が揃うまでマージせず、main でも照合する", { concurrency: true }, (t) => {
   const dir = mkdtempSync(join(tmpdir(), "merge-test-"));
