@@ -5,7 +5,7 @@ import type { App } from "./app.ts";
 import { fill, span } from "./booking.ts";
 import { add, enter, entryOf, opened as openedEvent, page, waitOf } from "./entries.ts";
 import { EVENTS, make } from "./events.ts";
-import { addMember, adminTab, signIn, type Tab } from "./flows.ts";
+import { addMember, addStaff, adminTab, signIn, staffTab, type Tab } from "./flows.ts";
 import { h, opened, TOP } from "./ledger.ts";
 import { BOOK } from "./reserve.ts";
 import { choose } from "./search.ts";
@@ -39,6 +39,8 @@ test("画面を開いても、認証の API を呼んでも、表の形を確か
   addMember(app);
   await signIn(app, member);
   const admin = await adminTab(app);
+  addStaff(app, "s2", "daihyo@example.jp", "t1", "owner");
+  const owner = await staffTab(app, "daihyo@example.jp");
   const { location } = await staff.post(`${TOP}/customers/new`, { name: "佐藤 花子", phone: "0312345678" });
   const customer = location?.split("?")[0] ?? "";
   putCustomer(app.db, "twin", { phone: "0312345678" });
@@ -72,6 +74,7 @@ test("画面を開いても、認証の API を呼んでも、表の形を確か
       staff,
       { [EVENTS]: 6, [`${EVENTS}/recent`]: 6, [`${EVENTS}/ended`]: 6, [`${EVENTS}/week`]: 9 },
     ],
+    ["代表者", owner, { [`${TOP}/stats/mail`]: 6 }],
     ["サービス管理者", admin, { "/admin": 2, "/admin/tenants": 3 }],
     ["認証の API", guest, { [`/${PASSKEY}`]: 3, [`/staff/${PASSKEY}`]: 3, [`/admin/${PASSKEY}`]: 3 }],
   ] as const)

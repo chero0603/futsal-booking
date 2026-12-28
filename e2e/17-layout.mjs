@@ -127,6 +127,7 @@ await step("読む画面は 560px、広い画面は 1,560px までで、どの�
         "/staff/passkey",
         "/staff/t/layout/settings/staff",
         "/staff/t/layout/log",
+        "/staff/t/layout/stats/mail",
         "/staff/t/layout/customers/new",
         "/staff/t/layout/more",
         "/staff/t/layout/help",
