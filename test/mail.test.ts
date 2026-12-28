@@ -13,11 +13,36 @@ import {
   memberChangedMail,
   signUpTakenMail,
   staffPasskeyMail,
+  weeklyMail,
 } from "../src/domain/mail.ts";
+import { timeOf } from "../src/domain/jst.ts";
+import { type Figures, spansOf, type Summary } from "../src/domain/stats.ts";
 import { appConfig } from "./helpers.ts";
 
 const config = appConfig({ appName: "テスト会員", baseUrl: "https://member.example.jp" });
 const WHEN = "2026年12月11日 09:00";
+/** 2026-12-21（月）の 7 時 */
+const MONDAY = timeOf("2026-12-21", 7 * 60);
+const figures = (over: Partial<Figures> = {}): Figures => ({
+  usage: { value: 50 },
+  filled: { value: 70 },
+  newcomers: { value: 3 },
+  noShow: { value: 20 },
+  sales: { value: 43000 },
+  ...over,
+});
+/** 先週の数字と、前の週の数字 */
+const summary = (over: Partial<Summary> = {}): Summary => ({
+  spans: spansOf("last-week", MONDAY),
+  figures: figures(),
+  before: figures({ usage: { value: 25 }, newcomers: { value: 1 }, noShow: { value: 0 }, sales: { value: 23000 } }),
+  advice: {
+    text: "木曜の 12〜14 時が、いちばん空いています（稼働率 0%）。",
+    label: "この時間でイベントを作る",
+    to: "/events/new?date=2026-12-24&start=720&end=840",
+  },
+  ...over,
+});
 
 test("認証コードのメール: 件名と本文にコードと有効期限を書き、コードを他人に教えないよう注意する", () => {
   const m = otpMail(config, "taro@example.jp", "123456", "sign-in");
@@ -146,6 +171,7 @@ test("どのメールにもリンクを入れず、リンク付きのメール�
       WHEN,
       "ne*@example.jp",
     ),
+    { to: "taro@example.jp", ...weeklyMail(config, "うみ", summary(), MONDAY) },
   ];
   for (const m of mails) {
     assert.ok(m);
@@ -251,4 +277,74 @@ test("利用の停止・再開の通知: 運営が止めたこと・戻したこ
   assert.equal(resume?.subject, "【テスト会員】会員情報の利用を再開しました");
   assert.match(resume?.text ?? "", /^テスト会員の会員情報の利用を、運営が再開しました。\n\n日時：/);
   assert.match(resume?.text ?? "", /これまでと同じ方法で、ログインしてご利用ください。/);
+});
+
+const STOP =
+  "受け取りをやめるときは、施設の画面にログインし、「その他」の「数字」のいちばん下の「受け取るかを選ぶ」を開いて、「受け取りをやめる」を押してください。";
+
+test("週のまとめ: 施設・期間・4 つの数字と差・いちばん見てほしいこと・受け取りをやめる順を、この順に書く", () => {
+  assert.deepEqual(weeklyMail(config, "うみ", summary(), MONDAY), {
+    subject: "【テスト会員】うみの週のまとめ（12月14日〜12月20日）",
+    text: `うみの、先週の数字です。
+
+期間：12月14日（月）〜12月20日（日）
+前の期間：12月7日（月）〜12月13日（日）
+
+・稼働率：50%
+　前の期間は 25%（+25 ポイント）
+・イベントの埋まり具合：70%
+　前の期間は 70%（同じ）
+・はじめての人：3 人
+　前の期間は 1 人（+2 人）
+・来なかった割合：20%
+　前の期間は 0%（+20 ポイント）
+
+いちばん見てほしいこと
+木曜の 12〜14 時が、いちばん空いています（稼働率 0%）。
+進めるときは、施設の画面にログインし、「その他」の「数字」を開いて、「この時間でイベントを作る」を押してください。
+
+${STOP}
+
+――
+テスト会員
+テスト会員からのメールにリンクは入っていません。リンク付きのメールは開かずに削除してください。`,
+  });
+});
+
+test("週のまとめ: 年をまたぐ週は、本文の期間に、年も書く", () => {
+  const now = timeOf("2027-01-04", 7 * 60);
+  const mail = weeklyMail(config, "うみ", summary({ spans: spansOf("last-week", now) }), now);
+  assert.equal(mail.subject, "【テスト会員】うみの週のまとめ（12月28日〜1月3日）");
+  assert.match(
+    mail.text,
+    /\n期間：2026年12月28日（月）〜2027年1月3日（日）\n前の期間：2026年12月21日（月）〜2026年12月27日（日）\n/,
+  );
+});
+
+test("週のまとめ: 売上の見込みは、数えられていても、言葉も額も書かない", () => {
+  const { subject, text } = weeklyMail(config, "うみ", summary(), MONDAY);
+  assert.doesNotMatch(subject + text, /売上|円|43,?000|23,?000/);
+});
+
+test("週のまとめ: 出せない数字は「まだ出せません」と、わけを書く", () => {
+  const none = { value: null, why: "この期間に、イベントがありません。" };
+  const { text } = weeklyMail(
+    config,
+    "うみ",
+    summary({ figures: figures({ filled: none }), before: figures({ usage: none }) }),
+    MONDAY,
+  );
+  assert.match(text, /・稼働率：50%\n　前の期間は、まだ出せません\n/);
+  assert.match(text, /・イベントの埋まり具合：まだ出せません\n　この期間に、イベントがありません。\n/);
+});
+
+test("週のまとめ: 施設の名前がアドレスの形でも、件名と本文のどちらでも、開けない形にする", () => {
+  for (const [name, shown] of [
+    ["umi.example.jp", "umi. example. jp"],
+    ["https://umi.example.jp/a", "（リンクは省略）"],
+  ] as const) {
+    const { subject, text } = weeklyMail(config, name, summary(), MONDAY);
+    assert.equal(subject, `【テスト会員】${shown}の週のまとめ（12月14日〜12月20日）`);
+    assert.ok(text.startsWith(`${shown}の、先週の数字です。\n`), text);
+  }
 });
