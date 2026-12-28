@@ -7,8 +7,10 @@ import {
   canceledMail,
   changedMail,
   eventCanceledMail,
+  eventCanceledMails,
   openedMail,
   remindMail,
+  WEEKS,
 } from "../src/domain/booking-mail.ts";
 import { timeOf } from "../src/domain/jst.ts";
 import { decision as test } from "./decision.ts";
@@ -56,6 +58,18 @@ test("通知に書くのは、何のお知らせかと、施設・日時・コ�
     "中止（待っている人）": { title: "イベントが中止になりました", ...event },
     空き: { title: "イベントに空きが出ました", ...event, path: EVENT_PATH },
   });
+});
+
+test("まとめて中止したときの通知には、いちばん早い回の、施設・名前・日時を書く。残りの回の数は、送信待ちに入れるときに足す", () => {
+  const { notices, weeks } = eventCanceledMails(config, FACILITY, [{ ...FRIDAY, name: "エンジョイ個サル" }]);
+  assert.deepEqual(
+    weeks.map(({ head }) => head),
+    [NOTICES["中止（申し込んだ人）"].push?.body],
+  );
+  for (const { subject, push } of Object.values(notices)) {
+    assert.deepEqual(push, { title: "イベントが中止になりました", body: WEEKS, path: "/reservations" });
+    assert.equal(subject, "【テスト会員】イベントが中止になりました");
+  }
 });
 
 test("通知の題は、メールの件名から、サービス名を除いたもの", () => {
