@@ -1,18 +1,20 @@
-// 「数字」の画面と、その内訳のために、DB の中で数えるもの（src/infra/db/stats.ts・stats-details.ts。決まりは docs/booking-staff.md「数字」）。
+// 「数字」の画面と、その内訳と、週のまとめのメールのために、DB の中で数えるもの（src/infra/db/stats.ts・stats-details.ts・weekly-mails.ts。
+// 決まりは docs/booking-staff.md「数字」）と、まとめがだれに届くか。まとめを 2 通送らないことと、送る順は test/mail-outbox.test.ts。
 // 期待値は、手で計算した。割合と文にする所は test/stats.test.ts・test/stats-details.test.ts、読む行は test/query-plan-db.test.ts
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { narrowedBy, searchKeys } from "../src/domain/customer.ts";
 import { mergedBy } from "../src/domain/customer-merge.ts";
 import { addDays, timeOf } from "../src/domain/jst.ts";
 import { type Counted, figuresOf, type HourCount, type Spans } from "../src/domain/stats.ts";
 import { awayDays, type CancelCount } from "../src/domain/stats-details.ts";
+import { tenantStore } from "../src/infra/db/tenants.ts";
 import { booked, booking, event, facilityDb, h, log, noMail, span, STAFF } from "./booking.ts";
-import { seeder, type Use } from "./stats.ts";
+import { beforeBatch } from "./d1.ts";
+import { BEFORE, MONDAY, PICKUP, record, sample, seeder, SENT_ON, type Use, weeklyDb } from "./stats.ts";
 import { putCustomer } from "./twins.ts";
 
 /** 数える 2 日（月・火）と、比べる 2 日（土・日） */
-const MONDAY = "2026-12-14";
 const TUESDAY = "2026-12-15";
 const SATURDAY = "2026-12-12";
 const SUNDAY = "2026-12-13";
@@ -836,4 +838,242 @@ test("足が遠のいた人は、全員が「60 日来ていない」の一覧�
     found += people.length;
   }
   assert.ok(found > 0, "見本に、足が遠のいた人がいない");
+});
+
+// ---------- 週のまとめのメール ----------
+
+function weekly(t: TestContext) {
+  t.mock.timers.enable({ apis: ["Date"] });
+  return weeklyDb(t.mock.timers);
+}
+/** 本文の、4 つの数字の行（値と、その下の文） */
+const linesOf = (text = "") => [...text.matchAll(/^・(.*)\n　(.*)$/gm)].map(([, value, note]) => [value, note]);
+const EMPTY = [
+  ["稼働率：まだ出せません", "営業時間の記録が、まだありません。毎朝、前の日の分が入ります。"],
+  ["イベントの埋まり具合：まだ出せません", "この期間に、イベントがありません。"],
+  ["はじめての人：まだ出せません", "来た人に「受付」を付けると出ます。"],
+  ["来なかった割合：まだ出せません", "「受付」か「来なかった」を付けると出ます。"],
+];
+
+test("月曜の 7 時からの処理で、先週の 4 つの数字・前の期間との差・次の手が 1 つ届く。7 時より前と、ほかの曜日には、1 文も流さない", async (t) => {
+  const o = weekly(t);
+  await o.receive("owner");
+  record(o.seed, BEFORE, "2026-12-20");
+  sample(o.seed);
+  // 毎日 10〜23 時に借りられる
+  o.seed.insert("courtRate", {
+    id: "r1",
+    tenantId: "t1",
+    courtId: "A",
+    days: "[1,2,3,4,5,6,7,8]",
+    start: h(10),
+    end: h(23),
+    prices: JSON.stringify({ general: { visitor: 8000, member: 7000 } }),
+  });
+  const queries: string[] = [];
+  o.hook.before = (sql) => void queries.push(sql);
+  for (const now of [o.at(6, 59), o.at(12, 0, "2026-12-20"), o.at(7, 0, "2026-12-22"), o.at(0, 0, "2026-12-22")])
+    await o.enqueue(now);
+  assert.deepEqual(queries, []);
+  o.hook.before = () => {};
+
+  await o.cron(7);
+  assert.deepEqual([o.sent, o.waiting()], [[], ["owner"]]);
+  await o.cron(7, 1);
+  await o.cron(7, 2);
+  assert.deepEqual(
+    o.sent.map(({ to, subject }) => [to, subject]),
+    [["owner@example.jp", "【テスト会員】t1の週のまとめ（12月14日〜12月20日）"]],
+  );
+  const text = o.sent[0]?.text ?? "";
+  assert.match(text, /\n期間：12月14日（月）〜12月20日（日）\n前の期間：12月7日（月）〜12月13日（日）\n/);
+  assert.deepEqual(linesOf(text), [
+    ["稼働率：50%", "前の期間は 25%（+25 ポイント）"],
+    ["イベントの埋まり具合：70%", "前の期間は 70%（同じ）"],
+    ["はじめての人：3 人", "前の期間は 1 人（+2 人）"],
+    ["来なかった割合：20%", "前の期間は 0%（+20 ポイント）"],
+  ]);
+  assert.match(
+    text,
+    /\nいちばん見てほしいこと\n木曜の 12〜14 時が、いちばん空いています（稼働率 0%）。\n.*「この時間でイベントを作る」を押してください。\n/,
+  );
+  assert.doesNotMatch(text, new RegExp(`たろう|じろう|さぶろう|しろう|ごろう|${PICKUP}|売上|円`));
+});
+
+test("営業時間の控えが無いか、足りない週と、受付を付けていない週は、0 でなく「まだ出せません」と、わけを書いて届く", async (t) => {
+  const o = weekly(t);
+  await o.receive("owner");
+  await o.cron(7);
+  await o.cron(7, 1);
+  assert.deepEqual(linesOf(o.sent[0]?.text), EMPTY);
+  assert.match(o.sent[0]?.text ?? "", /\nいちばん見てほしいこと\n来た人に「受付」を付けると、/);
+
+  // 次の週は、控えが火曜から始まり、予約に受付を付けていない
+  record(o.seed, "2026-12-22", "2026-12-27");
+  o.seed.book(o.seed.person("taro"), ["A"], "2026-12-22", [h(10), h(14)], { status: "booked" });
+  await o.cron(7, 0, "2026-12-28");
+  await o.cron(7, 1, "2026-12-28");
+  assert.deepEqual(linesOf(o.sent[1]?.text), [
+    ["稼働率：まだ出せません", "営業時間の記録があるのは、12月22日（火）〜12月27日（日）です。"],
+    ...EMPTY.slice(1),
+  ]);
+});
+
+test("2 つの施設の代表者には、施設ごとに 1 通ずつ届き、数字は混ざらない", async (t) => {
+  const o = weekly(t);
+  await o.receive("owner");
+  await o.receive("owner", "t2", "admin");
+  record(o.seed, BEFORE, "2026-12-20");
+  sample(o.seed);
+  o.seed.day(MONDAY, { Z: [[10, 14]] });
+  o.seed.book(o.seed.person("やまの人", { tenantId: "t2" }), ["Z"], MONDAY, [h(10), h(11)]);
+  for (const minute of [0, 1, 2, 3]) await o.cron(7, minute);
+  const usages = o.sent.map(({ to, subject, text }) => [to, /】(.*?)の週/.exec(subject)?.[1], linesOf(text)[0]?.[0]]);
+  assert.deepEqual(
+    usages.sort((a, b) => String(a[1]).localeCompare(String(b[1]))),
+    [
+      ["owner@example.jp", "t1", "稼働率：50%"],
+      ["owner@example.jp", "t2", "稼働率：25%"],
+    ],
+  );
+});
+
+test("受け取る人のいない施設は、数えない。選んでいない人には、同じ施設でも届かない", async (t) => {
+  const o = weekly(t);
+  o.staff("owner");
+  o.staff("admin", "t1", "admin");
+  let counted = 0;
+  o.hook.before = (_, batch = []) => void (counted += Number(batch.some((sql) => sql.includes('"courtDay"'))));
+  for (const minute of [0, 1, 2]) await o.cron(7, minute);
+  assert.deepEqual([counted, o.receivers()], [0, []]);
+  await o.receive("yama", "t2");
+  await o.weeklyMails.start("t1", "admin", timeOf("2026-12-16", 0));
+  for (const minute of [3, 4, 5, 6]) await o.cron(7, minute);
+  assert.deepEqual([counted, o.receivers()], [2, ["admin", "yama"]]);
+});
+
+const BY_ADMIN = { type: "admin", id: "a1", device: "" } as const;
+/** 届かなくなる、いろいろなこと。owner だけに起きる（施設の停止は、t1 の全員） */
+const LEAVINGS: Record<string, (o: ReturnType<typeof weeklyDb>) => unknown> = {
+  担当者になった人: ({ db }) => db.exec(`UPDATE "tenantMember" SET "role" = 'member' WHERE "id" = 'owner-t1'`),
+  外部スタッフになった人: ({ db }) => db.exec(`UPDATE "tenantMember" SET "role" = 'external' WHERE "id" = 'owner-t1'`),
+  解除した人: ({ db }) => db.exec(`DELETE FROM "tenantMember" WHERE "id" = 'owner-t1'`),
+  アカウントを消した人: ({ db }) => db.exec(`DELETE FROM "staffUser" WHERE "id" = 'owner'`),
+  受け取りをやめた人: ({ weeklyMails }) => weeklyMails.stop("t1", "owner"),
+  利用を停止した施設の人: ({ binding }) => tenantStore(binding).setDisabled("t1", true, BY_ADMIN),
+};
+
+for (const [name, leave] of Object.entries(LEAVINGS))
+  test(`${name}には、届かない。数えている間でも、送信待ちに入った後でも、同じ。ほかの人には届く`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"] });
+    for (const when of ["入れる前", "数えている間", "入れた後"] as const) {
+      const o = weeklyDb(t.mock.timers);
+      await o.receive("owner");
+      await o.receive("other");
+      await o.receive("yama", "t2");
+      // t1 が先に数えられる
+      if (when === "数えている間") beforeBatch(o, "mailOutbox", () => leave(o));
+      if (when !== "入れる前") for (const minute of [0, 1]) await o.enqueue(o.at(7, minute));
+      if (when !== "数えている間") await leave(o);
+      for (const minute of [2, 3, 4, 5]) await o.cron(7, minute);
+      const others = name === "利用を停止した施設の人" ? ["yama"] : ["other", "yama"];
+      assert.deepEqual([o.receivers(), o.waiting()], [others, []], when);
+    }
+  });
+
+test("数えている間に利用を停止した施設も、その日のうちに再開すれば、届く", async (t) => {
+  const o = weekly(t);
+  await o.receive("owner");
+  const tenants = tenantStore(o.binding);
+  beforeBatch(o, "mailOutbox", () => tenants.setDisabled("t1", true, BY_ADMIN));
+  await o.cron(7);
+  await tenants.setDisabled("t1", false, BY_ADMIN);
+  for (const minute of [1, 2]) await o.cron(8, minute);
+  assert.deepEqual(o.receivers(), ["owner"]);
+});
+
+test("送っている途中でやめた人には、断られても、送り直さない", async (t) => {
+  const o = weekly(t);
+  await o.receive("owner");
+  await o.cron(7);
+  o.mailer.before = async () => {
+    await o.weeklyMails.stop("t1", "owner");
+    throw new Error("断られた");
+  };
+  await o.cron(7, 1);
+  o.mailer.before = () => {};
+  for (const minute of [5, 30, 59]) await o.cron(7, minute);
+  assert.deepEqual([o.receivers(), o.waiting()], [[], []]);
+});
+
+test("担当者から代表者に戻っても、選び直すまで届かない。代表者から管理者になっても、続けて届く", async (t) => {
+  const o = weekly(t);
+  await o.receive("back");
+  await o.receive("owner");
+  await o.receive("admin");
+  const change = (id: string, role: string) =>
+    o.db.prepare('UPDATE "tenantMember" SET "role" = ? WHERE "id" = ?').run(role, `${id}-t1`);
+  change("back", "member");
+  change("back", "owner");
+  change("admin", "admin");
+  await o.cron(7);
+  await o.cron(7, 1);
+  assert.deepEqual(o.receivers(), ["admin", "owner"]);
+  await o.weeklyMails.start("t1", "back", o.at(9));
+  for (const minute of [1, 2]) await o.cron(9, minute);
+  assert.deepEqual(o.receivers(), ["admin", "owner"], "今週の分は、もう届かない");
+  await o.cron(7, 0, "2026-12-28");
+  await o.cron(7, 1, "2026-12-28");
+  assert.deepEqual(o.receivers(), ["admin", "admin", "back", "owner", "owner"]);
+});
+
+test("アドレスが変わったら、前のアドレスには届かない。送信待ちに入れる前なら、新しいアドレスに届く", async (t) => {
+  const o = weekly(t);
+  await o.receive("owner");
+  await o.receive("late");
+  const move = (id: string) =>
+    o.db.prepare('UPDATE "staffUser" SET "email" = ? WHERE "id" = ?').run(`new-${id}@example.jp`, id);
+  move("owner");
+  await o.enqueue(o.at(7));
+  move("late");
+  for (const minute of [1, 2, 3]) await o.cron(7, minute);
+  assert.deepEqual([o.receivers(), o.waiting()], [["new-owner"], []]);
+  // 次の週は、どちらも新しいアドレスに届く
+  await o.cron(7, 0, "2026-12-28");
+  await o.cron(7, 1, "2026-12-28");
+  assert.deepEqual(o.receivers(), ["new-late", "new-owner", "new-owner"]);
+});
+
+test("受け取ると決められるのは、代表者と管理者の、自分の分だけ。決めた週の分は届かず、次の月曜から届く", async (t) => {
+  const o = weekly(t);
+  o.staff("owner");
+  o.staff("admin", "t1", "admin");
+  o.staff("owner", "t2");
+  o.staff("member", "t1", "member");
+  o.staff("outside", "t1", "external");
+  const now = o.at(6, 0, SENT_ON);
+  for (const [tenantId, userId] of [
+    ["t1", "owner"],
+    ["t1", "member"],
+    ["t1", "outside"],
+    ["t2", "admin"],
+    ["t1", "nobody"],
+  ] as const)
+    await o.weeklyMails.start(tenantId, userId, now);
+  assert.deepEqual(o.rows("weeklyMail", "memberId", "doneOn"), [["owner-t1", SENT_ON]]);
+  const find = (tenantId: string, userId: string) => o.weeklyMails.find(tenantId, userId);
+  assert.deepEqual(await find("t1", "owner"), { email: "owner@example.jp", doneOn: SENT_ON });
+  assert.deepEqual(await find("t2", "owner"), { email: "owner@example.jp", doneOn: null });
+  assert.equal(await find("t2", "admin"), null);
+  // 2 回押しても、済んだ月曜は動かない
+  await o.weeklyMails.start("t1", "owner", timeOf("2026-12-29", 0));
+  assert.deepEqual(o.rows("weeklyMail", "doneOn"), [[SENT_ON]]);
+  for (const minute of [0, 1]) await o.cron(7, minute);
+  assert.deepEqual(o.receivers(), []);
+  for (const minute of [0, 1]) await o.cron(7, minute, "2026-12-28");
+  assert.deepEqual(o.receivers(), ["owner"]);
+  await o.weeklyMails.stop("t2", "owner");
+  assert.equal(o.rows("weeklyMail", "memberId").length, 1, "ほかの施設の分をやめても、残る");
+  await o.weeklyMails.stop("t1", "owner");
+  assert.deepEqual(o.rows("weeklyMail", "memberId"), []);
 });

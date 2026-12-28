@@ -5,7 +5,7 @@ import { type CancelFee, chargeText, feeAt, feeText, sortFees } from "./cancel-f
 import { clock, yen } from "./court-rate.ts";
 import { EVENT_TYPES, type EventType } from "./event.ts";
 import { dateOf, minutesOf } from "./jst.ts";
-import { framed, type Mail } from "./mail.ts";
+import { framed, type Mail, unlinked } from "./mail.ts";
 import { pushMessage } from "./push.ts";
 import { dayText, type Period, periodText } from "./schedule.ts";
 
@@ -25,12 +25,8 @@ const howToCancel = ({ appName }: AppConfig, v: BookingMail) =>
   `取り消すときは、${appName}を開いて、「予約」を選んでください。開始の時刻まで取り消せます。\n` +
   `${"event" in v ? "人数" : "日時"}を変えたい場合と、心当たりがない場合は、${contact(v)}へご連絡ください。`;
 
-/**
- * 件名と本文。メールにリンクは入れない（framed が本文の終わりに付ける文にも、そう書いている）ので、施設やお客さんが書いた名前などに
- * 入っていても、開けない形にする。URL は除き、「example.jp」や「Mr.」のような点の後ろには空白を入れる（名前は、読めるまま残す）
- */
-const notice = (config: AppConfig, subject: string, text: string): Notice =>
-  framed(config, subject, text.replace(/[!-~]*:\/\/[!-~]*/g, "（リンクは省略）").replace(/\.(?=\p{L})/gu, ". "));
+/** 件名と本文。施設やお客さんが書いた名前などに、リンクが入っていても、開けない形にする */
+const notice = (config: AppConfig, subject: string, text: string): Notice => framed(config, subject, unlinked(text));
 
 /** スマホの通知でも知らせるもの（docs/booking.md「スマホの通知」）。何のお知らせか（title）は、件名にも通知にも、同じ言葉で書く */
 const pushed = (

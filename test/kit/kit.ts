@@ -62,11 +62,14 @@ export function commit(dir: string, files: Record<string, string | null> = {}, m
   return git(dir, "rev-parse", "HEAD");
 }
 
-/** command を動かし、終わったら終了コードと出力を返す（待つあいだに、ほかのコマンドも動かせる） */
+/** command を動かし、終わったら終了コード（timeout ミリ秒で止めたら null）と出力を返す（待つあいだに、ほかのコマンドも動かせる） */
 export const runAsync = (
   command: string,
   args: string[],
-  { input = "", ...options }: { cwd?: string; env?: Record<string, string | undefined>; input?: string } = {},
+  {
+    input = "",
+    ...options
+  }: { cwd?: string; env?: Record<string, string | undefined>; input?: string; timeout?: number } = {},
 ) =>
   new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {
     const child = execFile(command, args, options, (_, stdout, stderr) =>

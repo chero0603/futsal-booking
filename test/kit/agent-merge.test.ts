@@ -185,6 +185,41 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     "xargs -I {} timeout 60 bash <<'EOF'\nwrangler deploy\nEOF",
     "cat <<'EOF' | nice -n 10 bash\nwrangler deploy\nEOF",
     "sudo -u deploy bash <<< 'wrangler deploy'",
+    // 版の付いた wrangler と cf（#245）
+    "npx wrangler@latest deploy",
+    "npx --yes wrangler@4 dev",
+    "npm exec -- wrangler@latest secret put X",
+    "timeout 60 npx wrangler@latest d1 execute DB --remote",
+    "npx wrangler2@latest deploy",
+    "npx cf@latest deploy",
+    // サブコマンドの前に、値のあるオプションと無いオプション
+    "npx wrangler --env production deploy",
+    "npx wrangler --env=production -c wrangler.jsonc deploy",
+    "wrangler --cwd . dev",
+    "npx wrangler@latest -e production secret put X",
+    "npx wrangler -c wrangler.jsonc d1 delete DB",
+    // サブコマンドの途中のオプション
+    "wrangler d1 -c wrangler.jsonc delete DB",
+    "npx wrangler@latest r2 --env production bucket delete X",
+    // 値に空白や改行のある引数
+    "npx wrangler -c 'my dir/wrangler.jsonc' deploy",
+    'npx wrangler d1 execute DB --remote --command "delete from a;\ndelete from b"',
+    // npm の exec の前のオプションと、exec の別の名前
+    "npm -s exec -- wrangler deploy",
+    "npm --prefix . exec wrangler@latest deploy",
+    "npm x -- wrangler deploy",
+    "npm -s exec bash <<< 'wrangler deploy'",
+    // npm の run の前後のオプションと、run の別の名前
+    "npm run -s deploy",
+    "npm run --prefix . deploy",
+    "npm run --silent dev",
+    "npm run -s dev:nodocker",
+    "npm -s run deploy",
+    "npm --prefix . run -s dev -- x",
+    "npm run-script deploy",
+    "npm rum deploy",
+    "npm -s urn dev",
+    "sudo npm --silent run-script deploy",
   ])
     check("deny", shell(cmd));
   // 変数が空だと / やその直下を消す rm は、安全な書き方を案内する
@@ -258,6 +293,24 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     'rm -rf "$DIR"/{a/cache,b/cache}',
     'for d in a b; do echo rm -rf "$DIR/$d"; done',
     "nice -n 10 npm run check",
+    // 断る形と同じ書き方でも、本番にも秘密の値にも届かないもの（#245）
+    "npx wrangler@4 types",
+    "npx wrangler -c wrangler.jsonc types",
+    "npx wrangler@latest --version",
+    "npx wrangler@latest d1 execute DB --local --command 'delete from x'",
+    "npx wrangler d1 -c wrangler.jsonc execute DB --local",
+    "npx wrangler r2 -c wrangler.jsonc object get bucket/delete --local",
+    "npm exec -- tsc --noEmit",
+    "npm -s exec -- wrangler types",
+    "npm x -- tsc --noEmit",
+    "npm --prefix app exec -- tsc --noEmit",
+    "npm install --save-dev wrangler@latest",
+    "npm run -s check",
+    "npm run --silent format",
+    "npm -s run check -- deploy",
+    "npm run -s dev:isolated",
+    "npm run -s dev:isolated -- --stop",
+    "npm --prefix app update",
     'find . -exec rm {} \\; -exec echo "$DIR/x" \\;',
     'find . -type f -exec rm {} + -exec echo "$DIR/x" \\;',
     // 包んだテストの、テストの名前に当てる文は、コマンドではない
@@ -362,6 +415,39 @@ cp.execFileSync=(cmd,args)=>{
 };
 require("node:module").syncBuiltinESMExports();
 `;
+
+test("AI のフックは、オプションを付けた形を長く並べても、時間切れ（操作が進む）より先に答える。ふだんの形は、並べても断らない", {
+  concurrency: true,
+}, (t) => {
+  const check = (name: string, command: string, decision: "deny" | "allow") => {
+    t.test(name, async () => {
+      const input = JSON.stringify({ tool_name: "Bash", tool_input: { command } });
+      // 時間切れは、Codex で 15 秒、Claude Code と Copilot で 30 秒（設定の timeout）
+      const r = await runAsync("node", [join(root, ".claude/hooks/merge-gate.mjs")], { input, timeout: 10_000 });
+      assert.equal(r.status, 0, r.stderr || "10 秒で終わらない");
+      assert.equal(/"permissionDecision":"deny"/.test(r.stdout) ? "deny" : "allow", decision);
+      assert.doesNotMatch(r.stdout, /関門を実行できません/);
+    });
+  };
+  for (const [before, repeated, after] of [
+    ["", "npm -a x exec ", "true; git push origin main"],
+    ["wrangler ", "-a x ", "deploy"],
+    ["wrangler ", "-a x ", "types; git push origin main"],
+    ["wrangler d1 ", "-a x ", "delete DB"],
+    ["sudo ", "wrangler -a d1 -a ", "types; git push origin main"],
+    ["npm ", "-a run ", "check; git push origin main"],
+    ["npm run ", "-a x ", "deploy"],
+  ] as const)
+    for (const count of [20, 1000])
+      check(`deny: ${before}(${repeated})x${count} ${after}`, before + repeated.repeat(count) + after, "deny");
+  for (const usual of ["npm exec -- tsc", "npx tsc", "npm x -- biome check", "npm run -s check"])
+    check(`allow: ${usual} x50`, Array.from({ length: 50 }, () => usual).join(" && "), "allow");
+  const files = Array.from({ length: 500 }, (_, i) => `test/kit/some-${i}.test.ts`).join(" ");
+  for (const before of ["git add", "rm -f", "node --test", "npx prettier --check", "npm run -s format --"])
+    check(`allow: ${before} とファイル 500 個`, `${before} ${files}`, "allow");
+  const body = "- npm run -s check の -s は出力を減らす\n".repeat(500);
+  check("allow: 長いヒアドキュメント", `cat > note.md <<'EOF'\n${body}EOF`, "allow");
+});
 
 test("フックが無くても最新の審査・検査・PR CI が揃うまでマージせず、main でも照合する", { concurrency: true }, (t) => {
   const dir = mkdtempSync(join(tmpdir(), "merge-test-"));

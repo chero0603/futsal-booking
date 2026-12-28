@@ -1,4 +1,5 @@
-// 「数字」の画面と、その内訳（src/features/stats/。決まりは docs/booking-staff.md「数字」）と、そこから開く、イベントを作る画面。計算の
+// 「数字」の画面と、その内訳と、週のまとめのメールを選ぶ画面（src/features/stats/。決まりは docs/booking-staff.md「数字」）と、そこから開く、
+// イベントを作る画面。まとめがだれに届くかは test/stats-db.test.ts、文は test/mail.test.ts。計算の
 // 決まりは test/stats.test.ts・test/stats-details.test.ts、DB で数える所は test/stats-db.test.ts、外部スタッフが開けないことは
 // test/external-staff-screens.test.ts
 import assert from "node:assert/strict";
@@ -6,54 +7,29 @@ import { test, type TestContext } from "node:test";
 import { readTable } from "../src/domain/import.ts";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { EVENTS, filled, place } from "./events.ts";
-import { addStaff, addTenant, button, MINUTE, operations, press, screen, staffTab, type Tab } from "./flows.ts";
+import type { App } from "./app.ts";
+import { MAILING, runCron } from "./cron.ts";
+import {
+  addStaff,
+  addTenant,
+  button,
+  lastCode,
+  MINUTE,
+  operations,
+  press,
+  rows,
+  screen,
+  staffTab,
+  type Tab,
+} from "./flows.ts";
 import { FRIDAY, h, names, NOW, opened, plain, TOP } from "./ledger.ts";
-import { seeder, type Use } from "./stats.ts";
+import { BEFORE, MONDAY, PICKUP, record, sample, seeder, type Use } from "./stats.ts";
 
 const STATS = `${TOP}/stats`;
 const TODAY = dateOf(NOW);
-/** 先週の月曜と、その前の週の月曜 */
-const MONDAY = "2026-12-14";
-const BEFORE = "2026-12-07";
 const SUNDAY = "2026-12-20";
-const PICKUP = "エンジョイ個サル";
 const LAST_WEEK = "12月14日（月）〜12月20日（日）の数字です。 前の期間は、12月7日（月）〜12月13日（日）です。";
 
-/** first から last までの、営業時間（10〜14 時の 1 面）を控える */
-function record(seed: ReturnType<typeof seeder>, first: string, last: string) {
-  for (let date = first; date <= last; date = addDays(date, 1)) {
-    seed.day(date, { A: [[10, 14]] });
-    seed.insert("courtDayRun", { date });
-  }
-}
-/**
- * 先週とその前の週の、手で数えた見本。1 週間の営業は 28 時間。
- * 先週: 予約 12 時間とイベント 2 時間、申し込み 7 人（定員 10）、来た 4 件（うち、はじめての人は 3 人）と来なかった 1 件、
- * 16,000 + 16,000 + 4,000（キャンセル料）+ 4,000 + 3,000 円。
- * 前の週: 予約 4 時間とイベント 3 時間、申し込み 7 人（定員 10）、来た 2 件（はじめての人は 1 人）、16,000 + 7,000 円
- */
-function sample(seed: ReturnType<typeof seeder>) {
-  const [taro = "", jiro = "", saburo = "", shiro = "", goro = ""] = [
-    "たろう",
-    "じろう",
-    "さぶろう",
-    "しろう",
-    "ごろう",
-  ].map((name) => seed.person(name));
-  const all: [number, number] = [h(10), h(14)];
-  seed.book(taro, ["A"], BEFORE, all, { price: 16000 });
-  seed.hold(["A"], addDays(BEFORE, 3), [h(10), h(13)], { name: PICKUP, entries: [[taro, 7, { price: 7000 }]] });
-  seed.book(taro, ["A"], MONDAY, all, { price: 16000 });
-  seed.book(jiro, ["A"], addDays(MONDAY, 1), all, { price: 16000 });
-  seed.book(saburo, ["A"], addDays(MONDAY, 2), all, { status: "noShow", price: 8000, fee: 4000 });
-  seed.hold(["A"], addDays(MONDAY, 3), [h(10), h(12)], {
-    name: PICKUP,
-    entries: [
-      [shiro, 4, { price: 4000 }],
-      [goro, 3, { price: 3000 }],
-    ],
-  });
-}
 /** 控えと見本がそろった施設の、スタッフ */
 async function counted(t: TestContext, role?: string) {
   const { app, tab } = await opened(t, role);
@@ -881,6 +857,225 @@ test("担当者の 4 つの内訳には、売上の言葉も額も、書き出�
   }
   for (const kind of KINDS) assert.equal((await tab.post(detail(kind))).status, 403, kind);
   assert.deepEqual(exports(app), []);
+});
+
+// ---------- 週のまとめのメールを、受け取るかを選ぶ画面 ----------
+
+const MAIL = `${STATS}/mail`;
+const CHOOSE_MAIL = "受け取るかを選ぶ";
+const [RECEIVE, STOP] = ["メールで受け取る", "受け取りをやめる"];
+/** 受け取っている人の所属の ID */
+const receivers = (app: App) => rows(app, "weeklyMail", "memberId").flat();
+/** いまの状態の文と、押せるボタンと、知らせ */
+const stateOf = (page: Awaited<ReturnType<Tab["get"]>>) => ({
+  now: /いまは、[^。]*。(?:次は、[^。]*。)?/.exec(plain(page.text))?.[0],
+  buttons: screen(page).actions.map((action) => action.slice(MAIL.length + 1)),
+  notices: screen(page).notices,
+});
+const OFF = "いまは、受け取っていません。";
+const onUntil = (next: string) => `いまは、受け取っています。次は、${next}に届きます。`;
+const NEXT = "12月28日（月）";
+
+test("代表者と管理者は、「数字」から、週のまとめを受け取るかを選べる。はじめは受け取らない。担当者には、リンクを出さず、開いても送っても 403", async (t) => {
+  const { app, tab: member } = await opened(t);
+  addStaff(app, "s2", "admin@example.jp", "t1", "admin");
+  addStaff(app, "s3", "daihyo@example.jp", "t1", "owner");
+  for (const [email, id] of [
+    ["admin@example.jp", "s2-t1"],
+    ["daihyo@example.jp", "s3-t1"],
+  ] as const) {
+    app.db.exec('DELETE FROM "throttle"');
+    const tab = await staffTab(app, email);
+    // 日付の誤りで、数字の出ない画面からも開ける
+    assert.equal(linkTo((await tab.get(`${STATS}?period=days&from=x&to=`)).text, CHOOSE_MAIL), MAIL);
+    const first = await tab.get(linkTo(await get(tab), CHOOSE_MAIL));
+    assert.deepEqual(
+      [first.status, screen(first).title, screen(first).heading],
+      [200, "週のまとめのメール", "週のまとめのメール"],
+    );
+    assert.deepEqual(stateOf(first), { now: OFF, buttons: [RECEIVE], notices: [] });
+    assert.ok(plain(first.text).includes(`送り先：${email}`));
+    assert.match(first.text, /<nav class="menu".*aria-current="[^"]*"[^>]*>その他<.*<\/nav>/s);
+    assert.equal(linkTo(first.text, "「数字」に戻る"), STATS);
+    assert.ok(!receivers(app).includes(id), "開いただけでは、受け取らない");
+
+    const { location } = await press(tab, MAIL, RECEIVE);
+    assert.equal(location, `${MAIL}?done=saved`);
+    const on = await tab.get(location ?? "");
+    assert.deepEqual(stateOf(on), {
+      now: onUntil(NEXT),
+      buttons: [STOP],
+      notices: ["info: 受け取るようにしました。"],
+    });
+    assert.ok(receivers(app).includes(id));
+    assert.deepEqual(stateOf(await tab.get(MAIL)), { now: onUntil(NEXT), buttons: [STOP], notices: [] });
+  }
+
+  assert.doesNotMatch(await get(member), /週のまとめ/);
+  for (const page of [await member.get(MAIL), await member.post(MAIL, { receive: "1", member: "s1" })]) {
+    assert.equal(page.status, 403);
+    assert.match(plain(page.text), /代表者と管理者だけが使えます。/);
+  }
+  assert.deepEqual(receivers(app), ["s2-t1", "s3-t1"]);
+  assert.deepEqual(operations(app, "action"), [], "自分の受け取り方なので、操作の記録には残さない");
+});
+
+test("選べるのは、開いている施設の、自分の分だけ。ほかの代表者の分と、同じ人のほかの施設の分は変わらない。所属していない施設は 404", async (t) => {
+  const { app, tab } = await opened(t, "owner");
+  addTenant(app, "t2", "やま");
+  addTenant(app, "t3", "かわ");
+  addStaff(app, "s2", "other@example.jp", "t1", "owner");
+  app.db.exec(
+    `INSERT INTO "tenantMember" ("id", "organizationId", "userId", "role", "createdAt") VALUES ('s1-t2', 't2', 's1', 'owner', '')`,
+  );
+  const other = await staffTab(app, "other@example.jp");
+  await press(other, MAIL, RECEIVE);
+  await press(tab, MAIL.replace("/t1/", "/t2/"), RECEIVE);
+  assert.deepEqual(receivers(app), ["s2-t1", "s1-t2"]);
+  assert.equal(stateOf(await tab.get(MAIL)).now, OFF);
+  await press(tab, MAIL, RECEIVE);
+  await press(tab, MAIL, STOP);
+  assert.deepEqual(receivers(app), ["s2-t1", "s1-t2"]);
+  const shown = plain((await tab.get(MAIL.replace("/t1/", "/t2/"))).text);
+  assert.match(shown, /変わるのは、「やま」のまとめの、あなたの分だけです。/);
+
+  const away = MAIL.replace("/t1/", "/t3/");
+  assert.equal((await tab.get(away)).status, 404);
+  assert.equal((await tab.post(away, { receive: "1", member: "s1" })).status, 404);
+  app.db.exec(`UPDATE "tenant" SET "disabledAt" = 'x' WHERE "id" = 't2'`);
+  assert.equal((await tab.get(MAIL.replace("/t1/", "/t2/"))).status, 404, "利用を停止した施設");
+  assert.deepEqual(receivers(app), ["s2-t1", "s1-t2"]);
+});
+
+test("2 回続けて押しても、同じ結果になる。知らせは、いまの状態と合う。知らない値では変わらず、知らせも出ない", async (t) => {
+  const { app, tab } = await opened(t, "owner");
+  const receive = button(tab, (await tab.get(MAIL)).text, RECEIVE);
+  await receive();
+  const saved = (await receive()).location ?? "";
+  assert.deepEqual(rows(app, "weeklyMail", "memberId", "doneOn"), [["s1-t1", "2026-12-21"]]);
+  for (const receive of ["", "2", "on"]) {
+    const { location } = await tab.post(MAIL, { receive, member: "s1" });
+    assert.equal(location, MAIL);
+    assert.deepEqual(stateOf(await tab.get(MAIL)), { now: onUntil(NEXT), buttons: [STOP], notices: [] }, receive);
+  }
+  const stop = button(tab, (await tab.get(MAIL)).text, STOP);
+  await stop();
+  assert.equal((await stop()).location, saved);
+  // 「受け取る」の後の画面を、やめた後に読み込み直した
+  assert.deepEqual(stateOf(await tab.get(saved)), {
+    now: OFF,
+    buttons: [RECEIVE],
+    notices: ["info: 受け取りをやめました。もう届きません。"],
+  });
+  assert.deepEqual(receivers(app), []);
+});
+
+test("画面を開いた後に別の代表者がログインしたら、残っていた画面から押しても、どちらの設定も変わらず、いまの人の画面が出る", async (t) => {
+  const { app, tab } = await opened(t, "owner");
+  addStaff(app, "s2", "other@example.jp", "t1", "owner");
+  const receive = button(tab, (await tab.get(MAIL)).text, RECEIVE);
+  app.db.exec('DELETE FROM "throttle"');
+  await tab.post("/staff/logout");
+  await tab.post("/staff/login", { email: "other@example.jp" });
+  await app.settle();
+  await tab.post("/staff/login/verify", { otp: lastCode(app) });
+  assert.equal((await receive()).location, "/staff/account");
+  assert.deepEqual(receivers(app), []);
+  assert.match(
+    screen(await tab.get("/staff/account")).notices.join(),
+    /いまは、other@example\.jp でログインしています。/,
+  );
+  await press(tab, MAIL, RECEIVE);
+  assert.deepEqual(receivers(app), ["s2-t1"]);
+});
+
+/** 月曜の date の 7 時に、週のまとめを入れて、次の回に送る */
+async function deliver(t: TestContext, app: App, date: string) {
+  const before = app.mails().length;
+  for (const minute of [0, 1]) {
+    const now = timeOf(date, h(7, minute)).getTime();
+    t.mock.timers.setTime(now);
+    await runCron(app, MAILING, now);
+  }
+  return app.mails().slice(before);
+}
+
+test("受け取ると選ぶと、次の月曜に、「数字」の画面と同じ数・同じ差・同じ次の手のメールが届く。名前・連絡先・売上は入らない", async (t) => {
+  const { app, tab, seed } = await counted(t, "owner");
+  // 見本の次の週。予約 4 時間とイベント 1 時間
+  record(seed, "2026-12-23", "2026-12-27");
+  seed.book(seed.person("いちろう"), ["A"], "2026-12-22", [h(10), h(14)], { price: 12345 });
+  seed.hold(["A"], "2026-12-24", [h(10), h(11)], { name: "ナイトリーグ", entries: [["たろう", 9, { price: 5000 }]] });
+  app.db.exec(`UPDATE "customer" SET "phone" = '09012345678', "email" = 'guest-' || rowid || '@example.jp'`);
+  await press(tab, MAIL, RECEIVE);
+  const [mail = assert.fail("届かない"), ...others] = await deliver(t, app, "2026-12-28");
+  assert.deepEqual([others, mail.to], [[], "owner@example.jp"]);
+
+  const html = await get(tab);
+  const told = [...mail.text.matchAll(/^・(.*?)：(.*)\n　(.*)$/gm)].map(([, ...line]) => line);
+  assert.deepEqual(told, cards(html).slice(0, 4));
+  assert.deepEqual(told[0], ["稼働率", "18%", "前の期間は 50%（-32 ポイント）"], "5 時間 ÷ 28 時間");
+  const { text, label } = advice(html);
+  assert.ok(mail.text.includes(`\nいちばん見てほしいこと\n${text}\n`), mail.text);
+  assert.ok(mail.text.includes(`「${label}」を押してください。`));
+  const [, days, before] = /期間：(.*)\n前の期間：(.*)\n/.exec(mail.text) ?? [];
+  assert.equal(lead(html), `${days}の数字です。 前の期間は、${before}です。`);
+  const people =
+    "たろう じろう さぶろう しろう ごろう いちろう 090 guest owner@ リーグ 個サル 売上 円 12,345 17,345".split(" ");
+  for (const word of people) assert.ok(!`${mail.subject}${mail.text}`.includes(word), word);
+});
+
+test("メールに書いた順に画面をたどると、受け取りをやめられて、もう届かない。ログインが切れていれば、ログインの後に、その画面が開く", async (t) => {
+  const { app, tab } = await opened(t, "owner");
+  await press(tab, MAIL, RECEIVE);
+  const [mail = assert.fail("届かない")] = await deliver(t, app, "2026-12-28");
+  assert.doesNotMatch(mail.text, /https?:|localhost/);
+  const [, how = ""] = /受け取りをやめるときは、(.*)/.exec(mail.text) ?? [];
+  const [others = "", numbers = "", choose = "", stop = ""] = names(how, /「(.*?)」/g);
+  let path = TOP;
+  for (const label of [others, numbers, choose]) path = linkTo((await tab.get(path)).text, label);
+  assert.equal(path, MAIL);
+
+  const guest = app.browser();
+  const login = (await guest.get(MAIL)).location ?? "";
+  assert.equal(login, `/staff/login?next=${MAIL}`);
+  app.db.exec('DELETE FROM "throttle"');
+  const code = (await guest.post(login, { email: "owner@example.jp" })).location ?? "";
+  await app.settle();
+  const [verify = ""] = screen(await guest.get(code)).actions;
+  assert.equal((await guest.post(verify.split(" ")[0] ?? "", { otp: lastCode(app) })).location, MAIL);
+  assert.equal(receivers(app).length, 1, "開いただけでは、やめない");
+  await press(guest, MAIL, stop);
+  assert.deepEqual(receivers(app), []);
+  assert.deepEqual(await deliver(t, app, "2027-01-04"), []);
+});
+
+test("設定の画面で、担当者に変えるか解除すると、受け取りも止まり、送信待ちの分も届かない", async (t) => {
+  const { app } = await opened(t, "owner");
+  for (const [id, email] of [
+    ["s2", "changed@example.jp"],
+    ["s3", "removed@example.jp"],
+    ["s4", "stays@example.jp"],
+  ] as const) {
+    addStaff(app, id, email, "t1", "admin");
+    app.db.exec('DELETE FROM "throttle"');
+    await press(await staffTab(app, email), MAIL, RECEIVE);
+  }
+  const members = `${TOP}/settings/staff/members`;
+  const now = timeOf("2026-12-28", h(7)).getTime();
+  t.mock.timers.setTime(now);
+  await runCron(app, MAILING, now);
+  assert.equal(rows(app, "mailOutbox", "to").length, 3);
+  app.db.exec('DELETE FROM "throttle"');
+  const owner = await staffTab(app, "owner@example.jp");
+  await owner.post(`${members}/s2-t1/role`, { role: "member" });
+  await owner.post(`${members}/s3-t1/remove`);
+  assert.deepEqual(rows(app, "tenantMember", "id", "role"), [
+    ["s1-t1", "owner"],
+    ["s2-t1", "member"],
+    ["s4-t1", "admin"],
+  ]);
+  assert.deepEqual([receivers(app), rows(app, "mailOutbox", "to")], [["s4-t1"], [["stays@example.jp"]]]);
 });
 
 // ---------- 日時を受け取って開く、イベントを作る画面 ----------

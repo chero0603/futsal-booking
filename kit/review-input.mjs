@@ -6,7 +6,7 @@
 //                                                           … 2 回目以降: 前に審査した SHA から手で変えたところ（取り込んだ
 //                                                             だけの既定ブランチの変更は入らない）と、前の回に止めた指摘
 // 2 回目以降は、不合格だった役だけがやり直す。セキュリティは、前の回からの修正が対象のファイルを変えたか、新しく対象に入ったファイルが
-// あれば、合格していてもやり直す。
+// あれば、合格していてもやり直す。要件は、新しく依存のファイルになったものがあれば、合格していてもやり直す（依存の観点で見るため）。
 // 回数では止めない（理由は docs/dev-process.md の「審査」）
 // 要件は、本文の Closes の Issue（本文と、リポジトリに書き込める人のコメント。外したコメントは数だけを書く）。Dependabot の PR は、
 // PR の本文。依存のファイル（kit.config.json の dependencyFiles）を変えた PR と Dependabot の PR には、依存の観点（と、
@@ -34,12 +34,14 @@ import {
 import { diffFingerprint } from "./review-fingerprint.mjs";
 import { correctnessPrompt } from "./review-prompt.ts";
 import {
-  changedFiles,
+  dependencies,
+  dependenciesSince,
   handEdits,
   reviewConfigs,
   reviewScope,
   sensitiveFiles,
   sensitiveSince,
+  unmergedFiles,
 } from "./review-security.mjs";
 
 const run = (command, args) => execFileSync(command, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
@@ -79,13 +81,17 @@ let mine = [];
 let before = null;
 /** セキュリティの審査に最後に合格したコミット。無ければ null */
 let secured = null;
+/** 要件の審査に最後に合格したコミット。無ければ null */
+let fulfilled = null;
 if (reviews.length) {
   const me = capture("gh", "api", "user", "--jq", ".login");
   if (!me.ok || !me.out) stop(`前の回までの審査を確かめられませんでした（${me.err}）。`);
   mine = reviews.filter((c) => c.author?.login === me.out).map((c) => c.body);
   const rounds = Math.max(0, ...mine.map(roundOf));
   before = reviewedCommit(mine.at(-1) ?? "");
-  secured = passedCommit("セキュリティ", number, reviewsBefore(mine, rounds + 1), (c) => reviewScope(primary, c));
+  const passed = (role) => passedCommit(role, number, reviewsBefore(mine, rounds + 1), (c) => reviewScope(primary, c));
+  secured = passed("セキュリティ");
+  fulfilled = passed("要件");
 }
 // 違うコミットからの差分を渡すと、修正の一部を誰も見ないまま合格になる
 if (since && !before)
@@ -105,7 +111,7 @@ if (!diff.trim())
   stop(`PR の差分が空です（${primary} との違いがありません）。審査する中身が無いので、合格にはできません。`);
 // 審査した対象は、後からは、そのコミットと分岐点の一覧でしか分からない（sensitiveSince）。既定ブランチが一覧に足したパスを取り込まない
 // まま審査すると、取り込んだ後に、審査の後に対象が増えたものと見分けられない
-const unmerged = sensitiveSince(primary, sensitiveFiles(primary), head);
+const unmerged = unmergedFiles(primary);
 if (unmerged.length)
   stop(
     `${primary} が、セキュリティの審査の対象の一覧（kit.config.json）に、この PR のファイルが入るパスを足しています（${unmerged.join("、")}）。${primary} を取り込んで push してから、もう一度実行してください。`,
@@ -161,10 +167,15 @@ else {
     : "";
   write(`issue-${issue}.md`, `${body}\n## コメント\n\n${note}${text.join("")}`);
 }
-const changed = changedFiles(`origin/${primary}...HEAD`);
 const configs = reviewConfigs(primary);
-const dependencyFiles = configs.flatMap((c) => c.dependencyFiles);
-if (dependabot || changed.some((file) => dependencyFiles.includes(file))) {
+/** 要件の審査役が前に見た後に、新しく依存のファイルになったもの（手で変えていなくても、差分の全体を依存の観点で見る） */
+const added = since ? dependenciesSince(primary, fulfilled ?? before) : [];
+if (added.length)
+  write(
+    `pr-${number}-dependencies.md`,
+    `前に要件を審査した後に、新しく依存のファイルになったもの。前の回からの差分に無くても、PR の全体の差分（pr-${number}.diff）を、依存の観点で審査する。\n\n${added.map((file) => `- ${file}\n`).join("")}`,
+  );
+if (dependabot || dependencies(primary, configs).length) {
   paths.push(resolve(".agents/skills/pr-merge/dependency-review.md"));
   const own = config.docs.dependencyReview;
   if (own) paths.push(resolve(own));
@@ -181,10 +192,14 @@ if (since && sensitive.length) {
   const again = secured ? sensitiveSince(primary, sensitive, secured) : sensitive;
   console.error(
     again.length
-      ? `セキュリティの合格の引き継ぎ: できないので、やり直す（合格した審査が見ていない変更か、新しく対象に入ったファイル: ${again.slice(0, 3).join("、")}）`
+      ? `セキュリティの合格の引き継ぎ: できないので、やり直す（合格した審査が見ていない変更か、新しく対象か依存のファイルに入ったもの: ${again.slice(0, 3).join("、")}）`
       : "セキュリティの合格の引き継ぎ: できるので、やり直さない（合格した回の後に、対象のファイルは変わらず、増えてもいない）",
   );
 }
+if (fulfilled && added.length)
+  console.error(
+    `要件の合格の引き継ぎ: できないので、やり直す（新しく依存のファイルになり、依存の観点で見ていないファイル: ${added.join("、")}）`,
+  );
 const fingerprint = diffFingerprint(`origin/${primary}`, head);
 if (!fingerprint) stop("審査する差分の指紋を作れません。");
 const verdict = reviewVerdict({ head, fingerprint, security: sensitive.length > 0 });

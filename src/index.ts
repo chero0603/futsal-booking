@@ -9,6 +9,7 @@ import { recordCourtDays } from "./infra/db/court-days.ts";
 import { dispatch, EVERY_MINUTE } from "./infra/notification-outbox.ts";
 import { enqueueReminders } from "./infra/reminders.ts";
 import { senderOf } from "./infra/sender.ts";
+import { enqueueWeeklyMails } from "./infra/weekly-mails.ts";
 
 export default {
   fetch: (req, env, ctx) => {
@@ -48,11 +49,16 @@ export default {
       const bindings = loadBindings(env);
       if (!bindings) return log.emit({ event: "config.invalid" });
       const { config, secrets } = bindings;
-      // お知らせを入れられなくても、ほかのメールは送る
+      const now = new Date(controller.scheduledTime);
+      const failed = () => log.emit({ event: "notification.enqueue_failed" });
+      const send = (limit: number) => dispatch(env.DB, senderOf(config, secrets), log, { ...EVERY_MINUTE, limit });
+      // お知らせを入れられなくても、ほかのメールは送る。週のまとめは、数えるのが重く、途中で止められることがあるので、送り終えてから入れる
       ctx.waitUntil(
-        enqueueReminders(env.DB, config, new Date(controller.scheduledTime))
-          .catch(() => log.emit({ event: "notification.enqueue_failed" }))
-          .then(() => dispatch(env.DB, senderOf(config, secrets), log, EVERY_MINUTE)),
+        enqueueReminders(env.DB, config, now)
+          .catch(failed)
+          .then(() => send(EVERY_MINUTE.limit))
+          .then((rest) => enqueueWeeklyMails(env.DB, config, now, { rest, send, failed }))
+          .catch(failed),
       );
     }
   },

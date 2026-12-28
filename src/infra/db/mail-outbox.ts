@@ -92,9 +92,10 @@ export const mailOutboxStore = (db: D1Database) => ({
 
   /**
    * 次に送る 1 通を、lockedUntil まで確保する。無ければ null。1 人ずつに送るメール、1 回の操作でいくつも送るメール（bulk）、前の日の
-   * お知らせ（reminders が true のときだけ）の順に取る。同じ種類の中では、送ろうとした回数の少ないものを先にする（断られ続けるメールが
-   * たまっていても、新しいメールを待たせないように）。確保したまま終わらなかったもの（送る途中で処理が落ちた）は、lockedUntil が過ぎたら
-   * 取り直す。届いたか分からないので、お知らせなら取り直さない
+   * お知らせ（remindId がある）、週のまとめ（remindId があり、bulk。weekly-mails.ts）の順に取る。後の 2 つは、reminders が true のときだけ
+   * 取る。同じ種類の中では、送ろうとした回数の少ないものを先にする（断られ続けるメールがたまっていても、新しいメールを待たせないように）。
+   * 確保したまま終わらなかったもの（送る途中で処理が落ちた）は、lockedUntil が過ぎたら取り直す。届いたか分からないので、remindId のある
+   * ものは取り直さない
    */
   claimNext: (now: Date, lockedUntil: Date, reminders: boolean) =>
     one(
@@ -121,8 +122,8 @@ export const mailOutboxStore = (db: D1Database) => ({
   },
 
   /**
-   * 送れなかったものを、nextAttemptAt に送り直せるように戻す。届いたか分からない（isUnsure）お知らせなら、送り直さないので、消して
-   * false
+   * 送れなかったものを、nextAttemptAt に送り直せるように戻す。届いたか分からない（isUnsure）お知らせか週のまとめなら、送り直さないので、
+   * 消して false
    */
   retry: async (
     id: string,

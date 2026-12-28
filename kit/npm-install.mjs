@@ -73,12 +73,17 @@ function install(dir) {
 // フックの置き場所。設定はクローンに 1 つで、すべての worktree が同じものを使うので、違うときだけ書く。同時に準備する
 // worktree など、ほかの git が設定を書いていて鍵を取れなければ、少し待って読むところからやり直す（3 秒まで）
 const HOOKS = ".githooks";
-for (let left = 30; git("config", "core.hooksPath").out !== HOOKS; left--) {
+/** 今使われている、フックの置き場所 */
+const hooksPath = (...options) => git("config", ...options, "core.hooksPath").out;
+for (let left = 30; hooksPath() !== HOOKS; left--) {
   const set = git("config", "core.hooksPath", HOOKS);
-  if (set.ok) break;
-  if (left === 0) {
+  if (set.ok && hooksPath() === HOOKS) break;
+  // 書けても変わらないのは、優先される設定（worktree だけの設定など）に別の値があるとき。待っても変わらず、人が決めた設定なので
+  // 書き換えずに知らせる（#245）
+  if (set.ok || left === 0) {
+    const reason = set.ok ? `優先される設定に、別の置き場所があります: ${hooksPath("--show-origin")}` : set.err;
     stop(
-      `git のフックの置き場所を ${HOOKS} にできませんでした。このままでは、コミット前の検査と main への直接の push の拒否が効きません。原因を直して、もう一度実行してください。\n${set.err}`,
+      `git のフックの置き場所を ${HOOKS} にできませんでした。このままでは、コミット前の検査と main への直接の push の拒否が効きません。原因を直して、もう一度実行してください。\n${reason}`,
     );
   }
   await setTimeout(100);
