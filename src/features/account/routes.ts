@@ -29,6 +29,7 @@ import { isOtherMember, isRefused, reopen, switchedNotice } from "../../http/ope
 import { cancelOf, type Own } from "../../http/own-booking.ts";
 import { render } from "../../http/render.ts";
 import { requireFresh } from "../../http/session.ts";
+import { leaveSignUp } from "../../http/signup.ts";
 import { leaveBody } from "./views.ts";
 
 export const account = new Hono<AppEnv>();
@@ -66,7 +67,9 @@ async function leavePage(
 async function farewell(c: C, leftLine: boolean) {
   const { config } = c.env;
   clearCookie(c, deviceCookieName(config));
-  // ログイン中に、この端末で登録なしでアドレスを確かめた人がいても、その人の画面に戻らないようにする（共用の端末）
+  // ログイン中に、この端末で登録なしでアドレスを確かめた人がいても、その人の画面に戻らず、アドレスも残さない（共用の端末）。退会は済んでいるので、
+  // 消せなくても止めない（残った情報は 1 時間で切れ、毎日の掃除が消す）
+  await leaveSignUp(c).catch(() => c.var.emit({ event: "signup.leave_failed" }));
   clearCookie(c, signUpCookieName(config));
   forgetRevoked(c);
   const { headers } = await c.get("auth").api.signOut({ headers: c.req.raw.headers, asResponse: true });

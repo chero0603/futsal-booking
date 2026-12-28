@@ -2,7 +2,7 @@
 // harness.mjs・helpers.mjs）
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
-import { Client, OTHER, UA, codeOf, step, unexpected, waitMail } from "./helpers.mjs";
+import { Client, OTHER, UA, codeOf, plantSignUp, step, unexpected, waitMail } from "./helpers.mjs";
 import { becomeClient, openPage, openPasskeyBrowser, skipArea } from "./browser.mjs";
 import { PHONE, WIDE } from "./facility.mjs";
 import { B, ageSessions, db, log, one, q, resetThrottle, userId } from "./harness.mjs";
@@ -375,15 +375,24 @@ await step(
 );
 
 await step(
-  "間隔の途中に入れ直して進んだコードの画面は、再送する前なら、開き直しても続け方の案内を出し、再送した後は、「戻る」で戻っても出さない（コードの画面の 4 つ）",
+  "間隔の途中に入れ直して進んだコードの画面は、再送する前なら、開き直しても続け方の案内を出し、再送した後は、「戻る」で戻っても出さない（コードの画面の 5 つ）",
   async () => {
     const email = "resend.back@example.com";
     const member = new Client(UA.iphone);
     await member.signUpByEmail(email, "さき");
+    const newcomer = new Client(UA.iphone);
+    plantSignUp(newcomer, { username: "あき", account: { providerId: "line", accountId: "U-resend" } });
     const browser = await chromium.launch();
     try {
-      for (const { enter, code, to, client } of [
+      for (const { enter, code, to, client, button = "コードを送る" } of [
         { enter: "/login?next=%2Freservations", code: "/login/email/code?next=%2Freservations", to: email },
+        {
+          enter: "/signup",
+          code: "/signup/verify",
+          to: "resend.new@example.com",
+          client: newcomer,
+          button: "確認コードを送る",
+        },
         { enter: "/email/change", code: "/email/change/code", to: "resend.moved@example.com", client: member },
         // スタッフと管理者は、登録の無いアドレスでも、同じ画面へ進む
         { enter: "/staff/login", code: "/staff/login/code", to: email },
@@ -392,11 +401,12 @@ await step(
         resetThrottle();
         const page = await openPage(browser, {}, client);
         const notice = page.getByText("前のコードで進めないときは");
-        const recent = `${B}${code}${code.includes("?") ? "&" : "?"}sent=recent`;
+        // 会員登録では、送らずに進んだことを、アドレスに付けずに、サーバーが覚えている
+        const recent = client === newcomer ? B + code : `${B}${code}${code.includes("?") ? "&" : "?"}sent=recent`;
         for (const url of [B + code, recent]) {
           await page.goto(B + enter);
           await page.fill("#email", to);
-          await page.click("text=コードを送る");
+          await page.click(`text=${button}`);
           await page.waitForURL(url);
         }
         // 30 秒の間隔が明けたことにして、開き直す

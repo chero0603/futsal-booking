@@ -198,11 +198,35 @@ test("ログアウトすると、ログイン中に登録なしで確かめた�
   assert.deepEqual(pendingRows(app), []);
 });
 
-test("退会しても、ログイン中に登録なしで確かめた人の画面には戻らない（共用の端末）", async (t) => {
-  const { tab, path } = await identifiedAgain(t);
+test("退会しても、ログイン中に登録なしで確かめた人の画面には戻らず、確かめたアドレスも残らない（共用の端末）", async (t) => {
+  const { app, tab, path } = await identifiedAgain(t);
   assert.equal((await pressLeave(tab)).location, "/login?done=deleted");
   assert.equal((await tab.get(path)).location, loginTo(path));
   assert.deepEqual(await taken(tab), ["19時から21時まで、 予約済み"]);
+  assert.deepEqual(pendingRows(app), []);
+});
+
+test("登録なしで確かめた人の状態を消せなくても、退会は済んだと案内し、その人の画面には戻らない。続けて 2 回押していれば、後の分で消える（共用の端末）", async (t) => {
+  const errors = t.mock.method(console, "error", () => {});
+  const { app, tab, path } = await identifiedAgain(t);
+  // 1 回目の応答が届く前に、もう一度押した分
+  const twice = app.browser();
+  for (const [name, value] of tab.cookies) twice.cookies.set(name, value);
+  const form = sentBy((await tab.get("/account/delete")).text);
+  app.hook.before = (sql, batch = []) => {
+    if (
+      batch.concat(sql).some((text) => text.startsWith('DELETE FROM "verification" WHERE "identifier" = ? RETURNING'))
+    )
+      throw new Error("D1 の障害");
+  };
+  assert.equal((await pressLeave(tab)).location, "/login?done=deleted");
+  app.hook.before = () => {};
+  assert.deepEqual([tab.cookies.has("signup"), tab.cookies.has("mdev")], [false, false]);
+  assert.equal((await tab.get(path)).location, loginTo(path));
+  assert.match(String(errors.mock.calls[0]?.arguments[0]), /"event":"signup\.leave_failed"/);
+  assert.equal(pendingRows(app).length, 1);
+  assert.equal((await twice.post("/account/delete", form)).location, "/login?done=deleted");
+  assert.deepEqual([twice.cookies.has("signup"), pendingRows(app)], [false, []]);
 });
 
 /** 会員 u1 の、ログインの方法 */
