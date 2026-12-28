@@ -8,5 +8,6 @@ import { sendPush } from "./push.ts";
 
 export const senderOf = (config: AppConfig, secrets: Secrets): Sender => ({
   mail: (mail) => sendMail(config, secrets, mail, connect),
-  push: (message, tokens, ttl) => sendPush(config.push, message, tokens, ttl),
+  push: (message, tokens, ttl) =>
+    sendPush({ transport: config.push, accessToken: secrets.expoAccessToken }, message, tokens, ttl),
 });

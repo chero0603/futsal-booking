@@ -1,10 +1,13 @@
 // スマホの通知（内容は src/domain/push.ts、だれに何回送るかは notification-outbox.ts）。送り方は src/config.ts の push で決まる。
 // expo は、Expo に頼む（https://docs.expo.dev/push-notifications/sending-notifications/）
 import { z } from "zod";
-import type { AppConfig } from "../config.ts";
+import type { AppConfig, Secrets } from "../config.ts";
 import type { PushMessage } from "../domain/push.ts";
 
-/** Expo の返事。送った順に並ぶ。全体を断ったとき（ほかのアプリの番号が混じっているなど）は、data が無い。message には、スマホの番号が入りうるので、読まない */
+/**
+ * Expo の返事。送った順に並ぶ。全体を断ったとき（ほかのアプリの番号が混じっている、アクセストークンが要るのに無いか誤っているなど）は、
+ * data が無い。message には、スマホの番号が入りうるので、読まない
+ */
 const replySchema = z.object({
   data: z.array(z.object({ status: z.string(), details: z.object({ error: z.string().optional() }).optional() })),
 });
@@ -13,11 +16,18 @@ const replySchema = z.object({
 export type PushResult = { gone: string[]; isRefused: boolean };
 
 /**
+ * 送り方と、Expo に頼むときに付けるアクセストークン。Expo の画面で必須にすると、トークンの無い要求と誤ったトークンの要求を、Expo が
+ * UNAUTHORIZED で断る（https://docs.expo.dev/push-notifications/sending-notifications/#additional-security 。2026-12-28 に確かめた。そのときの
+ * HTTP の番号は書かれていないので、番号では見分けない）
+ */
+type Via = { transport: AppConfig["push"]; accessToken: Secrets["expoAccessToken"] };
+
+/**
  * tokens（1 人の会員のスマホの番号）に送る。ttl 秒の間に届かなければ、届けない。応答しない Expo で止まり続けないよう、5 秒で
  * 打ち切る。例外になるのは、Expo が答えないときだけ
  */
 export async function sendPush(
-  transport: AppConfig["push"],
+  { transport, accessToken }: Via,
   message: PushMessage,
   tokens: string[],
   ttl: number,
@@ -29,7 +39,7 @@ export async function sendPush(
   const shared = { title, body, data: { url: path }, sound: "default", priority: "high", channelId: "default", ttl };
   const res = await fetch("https://exp.host/--/api/v2/push/send", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}) },
     body: JSON.stringify(tokens.map((to) => ({ to, ...shared }))),
     signal: AbortSignal.timeout(5000),
   });

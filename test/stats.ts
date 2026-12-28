@@ -5,8 +5,16 @@ import { h, span } from "./booking.ts";
 
 type Hours = [number, number][];
 type Status = "booked" | "arrived" | "noShow" | "canceled";
-type Meeting = { capacity?: number; canceled?: boolean; entries?: [string, number, Use?][] };
-type Use = { status?: Status; price?: number; fee?: number | null; source?: string; createdAt?: string };
+type Meeting = { name?: string; capacity?: number; canceled?: boolean; entries?: [string, number, Use?][] };
+/** canceled は、取り消した時刻（世界時）と、取り消した側。無ければ、記録を残し始める前の取り消し */
+export type Use = {
+  status?: Status;
+  price?: number;
+  fee?: number | null;
+  source?: string;
+  createdAt?: string;
+  canceled?: [at: string, by: "customer" | "staff"];
+};
 
 /** DB に、営業時間の控え・お客さん・予約・イベント・休業を、そのまま置く。施設は t1（コート A・B・C・AB）と t2（コート Z） */
 export function seeder(db: DatabaseSync) {
@@ -25,10 +33,12 @@ export function seeder(db: DatabaseSync) {
   };
   /** 予約か申し込みの、入れた時刻。決めなければ、使う日の 3 日前 */
   const madeAt = (date: string) => timeOf(addDays(date, -3), h(12)).toISOString();
-  const what = ({ status = "arrived", price = 0, fee = null, source = "online" }: Use) => ({
+  const what = ({ status = "arrived", price = 0, fee = null, source = "online", canceled }: Use) => ({
     status,
     price,
     cancelFee: fee,
+    canceledAt: canceled?.[0] ?? null,
+    canceledBy: canceled?.[1] ?? null,
     source,
     fees: "[]",
     code: newId(),
@@ -54,7 +64,7 @@ export function seeder(db: DatabaseSync) {
     for (const courtId of on)
       insert("courtUse", { id: newId(), tenantId: tenantOf(courtId), courtId, ...periodOf(date, start, end), ...of });
   };
-  /** customer の予約。on は、使う面 */
+  /** customer の予約。on は、使う面。ID を返す */
   const book = (customerId: string, on: string[], date: string, hours: [number, number], use: Use = {}) => {
     const id = newId();
     const [first = ""] = on;
@@ -71,17 +81,18 @@ export function seeder(db: DatabaseSync) {
       ...what(use),
     });
     if (use.status !== "canceled") occupy(on, date, hours, { bookingId: id });
+    return id;
   };
-  /** イベント。entries は、[お客さん, 人数, 申し込みの状態など] */
+  /** イベント。name は、決めなければ、1 回ごとに違う名前。entries は、[お客さん, 人数, 申し込みの状態など]。ID を返す */
   const hold = (
     on: string[],
     date: string,
     hours: [number, number],
-    { capacity = 10, canceled = false, entries = [] }: Meeting = {},
+    { name, capacity = 10, canceled = false, entries = [] }: Meeting = {},
   ) => {
     const id = newId();
     const tenantId = tenantOf(on[0] ?? "");
-    const base = { type: "pickup", name: id, about: "", prices: "{}", closeHours: 0, showName: 1 };
+    const base = { type: "pickup", name: name ?? id, about: "", prices: "{}", closeHours: 0, showName: 1 };
     const courtIds = JSON.stringify(on);
     const canceledAt = canceled ? madeAt(date) : null;
     insert("event", { id, tenantId, ...base, courtIds, ...periodOf(date, ...hours), capacity, canceledAt });
@@ -99,6 +110,7 @@ export function seeder(db: DatabaseSync) {
         ...what(use),
       });
     }
+    return id;
   };
   const close = (on: string[], date: string, hours: [number, number]) => occupy(on, date, hours, { note: "" });
   return { insert, day, person, book, hold, close };

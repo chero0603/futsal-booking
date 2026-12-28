@@ -32,6 +32,7 @@ export const appSecrets = (over: Partial<Secrets> = {}): Secrets => ({
   ses: { accessKeyId: "AKIDEXAMPLE", secretAccessKey: "secret" },
   smtp: undefined,
   turnstileSecretKey: undefined,
+  expoAccessToken: undefined,
   review: undefined,
   ...over,
 });

@@ -32,6 +32,8 @@ export const isCustomerFilter = (name: string): name is CustomerFilter => Object
 
 /** 「60 日来ていない」の日数。いちばん新しい来店が、この日数だけ前の日か、それより前 */
 const LAPSED_DAYS = 60;
+/** last までの 60 日来ていない人の、来ていない日のはじめ。「数字」の、足が遠のいた人（stats-details.ts）も、これで決める */
+export const lapsedFrom = (last: string) => addDays(last, 1 - LAPSED_DAYS);
 /** 絞り込みと、その境の日。since の時から後に来た人は、除く */
 export type Narrowed =
   | { by: "member"; from: string }
@@ -41,7 +43,7 @@ export type Narrowed =
 export function narrowedBy(filter: CustomerFilter, today: string): Narrowed {
   if (filter === "member") return { by: filter, from: today };
   if (filter === "expiring") return { by: filter, ...expiringDays(today) };
-  if (filter === "lapsed") return { by: filter, since: timeOf(addDays(today, 1 - LAPSED_DAYS), 0) };
+  if (filter === "lapsed") return { by: filter, since: timeOf(lapsedFrom(today), 0) };
   return { by: filter };
 }
 
