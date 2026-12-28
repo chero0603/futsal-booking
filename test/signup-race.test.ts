@@ -5,7 +5,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { test, type TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { maskEmail } from "../src/domain/email.ts";
-import { SIGNUP_COOKIE_MAX_AGE_SEC } from "../src/domain/signup.ts";
+import { SIGNUP_COOKIE_MAX_AGE_SEC, signUpDataSchema } from "../src/domain/signup.ts";
 import { type App, startApp } from "./app.ts";
 import { answerAs, lastCode, pendingRows, rows, screen, signIn, signInWith, type Tab } from "./flows.ts";
 
@@ -690,6 +690,78 @@ for (const how of ["送っている", "送り直している"] as const)
         assert.ok(tried > 2, `${username}・${name}: ${place} か所のうち ${tried} か所`);
       }
   });
+
+/** 送信 run の、text に合う、はじめの問い合わせの直前に、別のタブの操作 edit を済ませる */
+async function crossed(app: App, text: RegExp, run: () => ReturnType<Tab["get"]>, edit: () => Promise<unknown>) {
+  let isCrossed = false;
+  app.hook.before = async (sql) => {
+    if (isCrossed || !text.test(sql)) return;
+    isCrossed = true;
+    await edit();
+  };
+  const result = await run();
+  app.hook.before = () => {};
+  assert.ok(isCrossed, "重ねていない");
+  return result;
+}
+
+test("LINE で始めた登録で、送った内容を残す直前に、別のタブで直されていたら、この送信で変えていない所は、そのまま残す。見ていない画像に替わっていたら、確かめて送り直してもらう", async (t) => {
+  const send = (tab: Tab, username: string) => tab.post("/signup", { username, email: EMAIL });
+  const choose = (tab: Tab) => tab.upload("/signup", { username: "はなこ", email: EMAIL, icon: photo() });
+  // 画像だけを選んだ送信と、LINE から戻った画面が、戻り先を残すとき
+  for (const [run, isIconed] of [
+    [choose, true],
+    [(tab: Tab) => tab.get("/login?error=SIGNUP_REQUIRED&next=%2Freservations"), false],
+  ] as const) {
+    const { app, tab } = await startedWithLine(t);
+    await crossed(
+      app,
+      SAVE,
+      () => run(tab),
+      () => send(tab, "はなこ2"),
+    );
+    const { username, next } = signUpDataSchema.parse(JSON.parse(String(rows(app, "verification", "value")[0]?.[0])));
+    assert.deepEqual([username, next], ["はなこ2", isIconed ? undefined : "/reservations"]);
+  }
+  const { app, tab } = await startedWithLine(t);
+  const refused = await crossed(
+    app,
+    SAVE,
+    () => send(tab, "はなこ2"),
+    () => choose(tab),
+  );
+  const message = "別の画面でアイコンが変更されました。画像を確認してもう一度送信してください。";
+  assert.deepEqual([refused.status, screen(refused).errors], [400, { icon: message }]);
+  await finishShown(app, tab, "画像が替わった");
+  assert.deepEqual([registered(app), drafts(app)], [[[EMAIL, "はなこ", true]], 0]);
+});
+
+test("LINE で始めた登録で、別のアドレスにコードを送っている間に、別のタブで前のアドレスに戻したら、戻したアドレスで登録される。名前を直してアドレスを誤ったときは、入力の画面からの続きになり、4 分以内に送り直しても、コードは 1 通だけ", async (t) => {
+  const send = (tab: Tab, email: string, username = "はなこ") => tab.post("/signup", { username, email });
+  const back = await startedWithLine(t);
+  await send(back.tab, EMAIL);
+  await crossed(
+    back.app,
+    SENDING,
+    () => send(back.tab, JIRO),
+    () => send(back.tab, EMAIL),
+  );
+  await finishShown(back.app, back.tab, "戻した");
+  assert.deepEqual(registered(back.app), [[EMAIL, "はなこ", false]]);
+
+  const { app, tab } = await startedWithLine(t);
+  await crossed(
+    app,
+    SENDING,
+    () => send(tab, EMAIL),
+    () => send(tab, "hanako", "はなこ2"),
+  );
+  // 再送の間隔が明けていても
+  app.db.exec('DELETE FROM "throttle"');
+  assert.equal((await tab.get("/signup/verify")).location, "/signup");
+  assert.equal((await send(tab, EMAIL, "はなこ2")).location, "/signup/verify");
+  assert.equal(app.mails().filter(({ to }) => to === EMAIL).length, 1);
+});
 
 test("登録の完了の前に、同じメールアドレスの会員がほかで先にできていたら、会員を作らずに知らせ、途中の情報を消す", async (t) => {
   const { app, tab } = await signingUp(t);
