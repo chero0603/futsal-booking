@@ -239,8 +239,8 @@
   const parse = async (response) => new DOMParser().parseFromString(await response.text(), "text/html");
 
   /**
-   * 1 つ送って、返った画面を受け取る。進めなければ、そのわけ（why）。貼り付けか、列を合わせる画面が返れば（この分を断られたか、列に誤りが
-   * ある）、後の分は送らずに、その画面だけを出す（isOnly）
+   * 1 つ送って、返った画面を受け取る。進めなければ、そのわけ（why）。貼り付けか、列を合わせるか、表に無いことをまとめて決める画面が返れば
+   * （この分を断られたか、選んだものに誤りがあるか、これから決める）、後の分は送らずに、その画面だけを出す（isOnly）
    */
   async function send(body) {
     const response = await ask(location.pathname, body);

@@ -1,10 +1,17 @@
-// 取り込みの e2e の部品（施設「とりこみ」とスタッフを足す、名簿を作る、取り込みの画面を進める）。29-import.mjs・29-import-stop.mjs・
+// 取り込みの e2e の部品（施設「とりこみ」とスタッフとコートを足す、名簿を作る、取り込みの画面を進める）。29-import.mjs・29-import-stop.mjs・
 // 29-import-uses.mjs（予約と休業）・29-import-parts.mjs（分けた分の読み方と、受け取る量）が使う
-import { addFacility, heading, openAs, press, WIDE } from "./facility.mjs";
+import { addFacility, heading, openAs, openCourts, press, WIDE } from "./facility.mjs";
 import { B, db, q } from "./harness.mjs";
 
 export const ADMIN = "torikomi-admin@example.com";
 addFacility("torikomi", "とりこみフットサル", [{ email: ADMIN, role: "admin" }]);
+/** コート A・B と、つなげて貸す「全面」 */
+openCourts("torikomi", ["A", "B"]);
+db.prepare(
+  `INSERT INTO "court" ("id", "tenantId", "name", "position", "parts") VALUES ('torikomi-AB', 'torikomi', '全面', 9, ?)`,
+).run(JSON.stringify(["torikomi-A", "torikomi-B"]));
+db.exec(`INSERT INTO "courtRate" ("id", "tenantId", "courtId", "days", "start", "end", "prices")
+  SELECT 'torikomi-AB', "tenantId", 'torikomi-AB', "days", "start", "end", "prices" FROM "courtRate" WHERE "id" = 'torikomi-A'`);
 export const TOP = `${B}/staff/t/torikomi`;
 export const PATH = `${TOP}/import/customers`;
 export const [START, COLUMNS, CONFIRM, DONE] = [
@@ -27,9 +34,9 @@ export const saved = () =>
   q(`SELECT "name", "phone", "email" FROM "customer" WHERE "tenantId" = 'torikomi' ORDER BY "createdAt", rowid`);
 /** 入った人の名前 */
 export const names = () => saved().map(({ name }) => name);
-/** 取り込んだものを消す（枠・予約・お客さん・回の順。前のものが、後のものを指している） */
+/** 取り込んだものを消す（枠・予約・イベント・お客さん・回の順。前のものが、後のものを指している） */
 export const clear = () => {
-  for (const table of ["courtUse", "booking", "customer", "importRun"])
+  for (const table of ["courtUse", "booking", "event", "customer", "importRun"])
     db.exec(`DELETE FROM "${table}" WHERE "tenantId" = 'torikomi'`);
 };
 
