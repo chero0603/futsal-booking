@@ -61,13 +61,15 @@
         : value === served
           ? servedMessage
           : fieldError(rule, label, value, input.maxLength);
-    input.addEventListener("blur", () => {
+    input.addEventListener("blur", ({ relatedTarget }) => {
       if (input.value === "") return;
       const normalized = normalizeField(rule, input.value);
       if (normalized !== input.value) input.value = normalized;
       const check = () => show(input, errorOf(input.value));
-      if (held) held.push(check);
-      else check();
+      if (!held) return check();
+      held.push(check);
+      // 選ぶ欄を押すと、離すのを待たずに一覧が開く。Mac の Firefox では、一覧が欄に重なり、離した知らせも click も来ないことがある
+      if (relatedTarget?.localName === "select") releaseAfter(500);
     });
     input.addEventListener("input", () => {
       // 誤りが出ている欄だけ、直ったらすぐ消す（新しい誤りは、欄を離れるまで出さない）
