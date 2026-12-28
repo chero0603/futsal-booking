@@ -29,6 +29,7 @@ import {
 import { timeOf } from "../src/domain/jst.ts";
 import type { FieldSpec } from "../src/http/fields.ts";
 import { mailOutboxStore } from "../src/infra/db/mail-outbox.ts";
+import { weeklyMailStore } from "../src/infra/db/weekly-mails.ts";
 import { T0 } from "./helpers.ts";
 import { h, NOW, opened } from "./ledger.ts";
 import { enter, umi } from "./reserve.ts";
@@ -744,6 +745,45 @@ test("入口: 1 分ごとの処理は、決まった時刻が 18 時を過ぎる
     ],
   );
   assert.match(app.mails()[1]?.text ?? "", /いま（12月24日 18:01）取り消した場合/);
+});
+
+test("入口: 月曜の 7 時を過ぎると、1 分ごとの処理が、週のまとめを入れ、次の回に送る。数えられなくても、ほかのメールは、先に送れている", async (t) => {
+  const { app } = await opened(t, "owner");
+  await weeklyMailStore(app.bindings.DB).start("t1", "s1", NOW);
+  const cron = async (hour: number, minute: number) => {
+    const now = timeOf("2026-12-28", h(hour, minute)).getTime();
+    t.mock.timers.setTime(now);
+    await runCron(app, MAILING, now);
+  };
+  const before = app.mails().length;
+  const errors = t.mock.method(console, "error", () => {});
+  const sent = () => app.mails().slice(before);
+  await cron(6, 59);
+  await mailOutboxStore(app.bindings.DB).enqueue({ to: TARO, subject: "予約の確認", text: "" }, new Date());
+  app.hook.before = (_, batch = []) => {
+    if (!batch.some((sql) => sql.includes('"courtDay"'))) return;
+    assert.equal(sent().length, 1, "数え始める前に、送り終えている");
+    throw new Error("D1");
+  };
+  await cron(7, 0);
+  assert.deepEqual(
+    sent().map(({ subject }) => subject),
+    ["予約の確認"],
+  );
+  assert.match(String(errors.mock.calls[0]?.arguments[0]), /"phase":"cron".*"event":"notification\.enqueue_failed"/);
+  app.hook.before = () => {};
+  await cron(8, 1);
+  assert.equal(sent().length, 1);
+  await cron(8, 2);
+  await cron(8, 3);
+  assert.deepEqual(
+    sent().map(({ to, subject }) => [to, subject]),
+    [
+      [TARO, "予約の確認"],
+      ["owner@example.jp", "【テスト会員】うみの週のまとめ（12月21日〜12月27日）"],
+    ],
+  );
+  assert.equal(errors.mock.callCount(), 1);
 });
 
 test("入口: 100 人が申し込んだイベントを中止すると、10 分以内に、全員に知らせが届く", async (t) => {

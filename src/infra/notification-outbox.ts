@@ -15,7 +15,7 @@ export type Sender = {
 /** 1 通を確保しておく時間。送るのは 30 秒で打ち切る（mail.ts の sendMail）ので、過ぎても残っていれば、送る途中で処理が止まっている */
 const LEASE_MS = 2 * 60_000;
 
-/** 1 回の処理で送る数と、前の日のお知らせも送るか */
+/** 1 回の処理で送る数と、前の日のお知らせと週のまとめも送るか */
 type Run = { limit: number; reminders: boolean };
 /** 画面の操作の後に送るとき。応答の後は 30 秒で打ち切られることがあるので、急がないお知らせは送らない */
 const AFTER_REQUEST: Run = { limit: 10, reminders: false };

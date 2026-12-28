@@ -341,8 +341,10 @@ export type Summary = ReturnType<typeof summaryOf>;
 
 /** 送り始める時刻（日本時間の 7 時。0 時からの分） */
 const WEEKLY_FROM = 7 * 60;
-/** now が、週のまとめを送る時（月曜の 7 時から）なら、その月曜と、送るのをやめる時（日付が変わる時）。ほかは null */
-export function weeklyDay(now: Date) {
+/** 週のまとめを送る月曜と、送るのをやめる時（日付が変わる時） */
+export type WeeklyDay = { monday: string; until: Date };
+/** now に送る、週のまとめの日。月曜の 7 時からその日の終わりまででなければ、送らないので null */
+export function weeklyDay(now: Date): WeeklyDay | null {
   const today = dateOf(now);
   if (today !== mondayOf(today) || minutesOf(today, now) < WEEKLY_FROM) return null;
   return { monday: today, until: timeOf(addDays(today, 1), 0) };

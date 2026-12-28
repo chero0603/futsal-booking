@@ -1,12 +1,11 @@
 // 「数字」の画面（HTML）。数と文は routes.ts が決める
 import { html } from "hono/html";
-import type { Figures } from "../../domain/stats.ts";
 import { dateField, errorSummary, type Filled, valueOf } from "../../http/views/fields.ts";
 import type { Html } from "../../http/views/layout.ts";
 import { pickItem, type PickOption } from "../../http/views/picks.ts";
 
 /** 数え方の説明（決まりは docs/booking-staff.md「数字」） */
-const HOW: Record<keyof Figures, string> = {
+const HOW = {
   usage:
     "予約とイベントで使った時間を、営業時間から休業の時間を引いた時間で割ります。コート 1 面ずつ数えます。来なかった予約の時間も、使った時間に入ります。",
   filled: "イベントに申し込んだ人数を、定員で割ります。中止した回は除きます。大会は、チームの数で数えます。",
@@ -20,7 +19,7 @@ const HOW: Record<keyof Figures, string> = {
 
 /** link は、押すと開く内訳（開けないなら null） */
 type Card = {
-  id: keyof Figures;
+  id: keyof typeof HOW;
   label: string;
   value: string;
   note: string;

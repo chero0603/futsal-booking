@@ -8,52 +8,13 @@ import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { EVENTS, filled, place } from "./events.ts";
 import { addStaff, addTenant, button, MINUTE, operations, press, screen, staffTab, type Tab } from "./flows.ts";
 import { FRIDAY, h, names, NOW, opened, plain, TOP } from "./ledger.ts";
-import { seeder, type Use } from "./stats.ts";
+import { BEFORE, MONDAY, PICKUP, record, sample, seeder, type Use } from "./stats.ts";
 
 const STATS = `${TOP}/stats`;
 const TODAY = dateOf(NOW);
-/** 先週の月曜と、その前の週の月曜 */
-const MONDAY = "2026-12-14";
-const BEFORE = "2026-12-07";
 const SUNDAY = "2026-12-20";
-const PICKUP = "エンジョイ個サル";
 const LAST_WEEK = "12月14日（月）〜12月20日（日）の数字です。 前の期間は、12月7日（月）〜12月13日（日）です。";
 
-/** first から last までの、営業時間（10〜14 時の 1 面）を控える */
-function record(seed: ReturnType<typeof seeder>, first: string, last: string) {
-  for (let date = first; date <= last; date = addDays(date, 1)) {
-    seed.day(date, { A: [[10, 14]] });
-    seed.insert("courtDayRun", { date });
-  }
-}
-/**
- * 先週とその前の週の、手で数えた見本。1 週間の営業は 28 時間。
- * 先週: 予約 12 時間とイベント 2 時間、申し込み 7 人（定員 10）、来た 4 件（うち、はじめての人は 3 人）と来なかった 1 件、
- * 16,000 + 16,000 + 4,000（キャンセル料）+ 4,000 + 3,000 円。
- * 前の週: 予約 4 時間とイベント 3 時間、申し込み 7 人（定員 10）、来た 2 件（はじめての人は 1 人）、16,000 + 7,000 円
- */
-function sample(seed: ReturnType<typeof seeder>) {
-  const [taro = "", jiro = "", saburo = "", shiro = "", goro = ""] = [
-    "たろう",
-    "じろう",
-    "さぶろう",
-    "しろう",
-    "ごろう",
-  ].map((name) => seed.person(name));
-  const all: [number, number] = [h(10), h(14)];
-  seed.book(taro, ["A"], BEFORE, all, { price: 16000 });
-  seed.hold(["A"], addDays(BEFORE, 3), [h(10), h(13)], { name: PICKUP, entries: [[taro, 7, { price: 7000 }]] });
-  seed.book(taro, ["A"], MONDAY, all, { price: 16000 });
-  seed.book(jiro, ["A"], addDays(MONDAY, 1), all, { price: 16000 });
-  seed.book(saburo, ["A"], addDays(MONDAY, 2), all, { status: "noShow", price: 8000, fee: 4000 });
-  seed.hold(["A"], addDays(MONDAY, 3), [h(10), h(12)], {
-    name: PICKUP,
-    entries: [
-      [shiro, 4, { price: 4000 }],
-      [goro, 3, { price: 3000 }],
-    ],
-  });
-}
 /** 控えと見本がそろった施設の、スタッフ */
 async function counted(t: TestContext, role?: string) {
   const { app, tab } = await opened(t, role);
