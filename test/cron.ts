@@ -14,7 +14,7 @@ export const [MAILING = "", DAILY = ""] = z
 
 /** 決まった時刻の処理 cron を、アプリと同じ設定で、scheduledTime に動かし、終わるまで待つ */
 export async function runCron({ bindings, context, settle }: App, cron: string, scheduledTime = 0) {
-  const { DB, ICONS, IMAGES, METRICS, config } = bindings;
+  const { DB, ICONS, IMAGES, METRICS, config, secrets } = bindings;
   const env = {
     DB,
     ICONS,
@@ -25,6 +25,7 @@ export async function runCron({ bindings, context, settle }: App, cron: string, 
     BETTER_AUTH_SECRET: "x".repeat(32),
     MAIL_TRANSPORT: config.mail.transport,
     PUSH_TRANSPORT: config.push,
+    EXPO_ACCESS_TOKEN: secrets.expoAccessToken,
   };
   worker.scheduled({ scheduledTime, cron, noRetry: () => {} }, env, context);
   await settle();

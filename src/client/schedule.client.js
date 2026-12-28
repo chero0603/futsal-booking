@@ -143,6 +143,8 @@
       if (form) fill(page, sent);
       changed = null;
     } catch (error) {
+      // 窓を閉じた後に失敗したのなら、投げずに、閉じたままにする（投げると、follow が、枠を選んだ画面を開き直す）
+      tidy();
       if (turn === latest) throw error;
     } finally {
       waiting -= 1;
@@ -341,8 +343,8 @@
   }
 
   /**
-   * 窓を閉じた後の片づけ。閉じた知らせ（close）は、次に画面を描き直すときに来るので、取り直しの返事のほうが先のこともある。返事を
-   * 使う前にも呼び（load）、先に済ませる。もう済んでいるか、開き直していれば、何もしない
+   * 窓を閉じた後の片づけ。閉じた知らせ（close）は、次に画面を描き直すときに来るので、取り直しの返事か失敗のほうが先のこともある。
+   * それを使う前にも呼び（load）、先に済ませる。もう済んでいるか、開き直していれば、何もしない
    */
   function tidy() {
     if (!sheet || sheet.open || !sheet.hasChildNodes()) return;

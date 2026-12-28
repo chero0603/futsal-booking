@@ -23,7 +23,11 @@ class DecisionRunner {
     return { reloadEnvironment: true };
   }
 
-  async #run(file, id) {
+  /**
+   * 変異 id を有効にして、対象とテストを読み直し、from 番目から to 番目の前までのテストを順に流す。最初に落ちたものの番号と理由を返し、
+   * 残りは流さない（すべて通れば undefined）。テストは、流さないものも含めて全部を読む（読み込みの失敗を見落とさないため）
+   */
+  async #firstFailure(file, id, from = 0, to = Infinity) {
     // 変異を有効にしてから対象とテストを再評価する。対象は判定だけを持つモジュールに限る。
     const target = pathToFileURL(file).href;
     const query = "?run=" + ++this.#iteration;
@@ -37,20 +41,21 @@ class DecisionRunner {
           : result;
       },
     });
-    const failures = [];
     const timezone = process.env.TZ;
     try {
-      for (const suite of suites[file]) {
-        const cases = await collect(() => import(`../${suite}${query}`));
-        for (const item of cases) {
-          const failure = await evaluate([item]);
-          if (failure) failures.push(suite + ": " + failure);
-        }
+      const cases = [];
+      for (const suite of suites[file])
+        for (const item of await collect(() => import(`../${suite}${query}`))) cases.push({ suite, item });
+      for (const [index, { suite, item }] of cases.entries()) {
+        if (index < from || index >= to) continue;
+        const failure = await evaluate([item]);
+        if (failure) return { index, failure: `${suite}: ${failure}` };
       }
-      return failures;
+      return undefined;
     } catch (error) {
       // 初期化時に対象の式自体が例外を投げる場合も、同じ変異による再現を要求する。テストの読み込みの失敗は、検出と数えない。
-      if (error instanceof Error && error.stack?.includes(target + query)) return ["初期化: " + error.message];
+      if (error instanceof Error && error.stack?.includes(target + query))
+        return { index: from, failure: `初期化: ${error.message}` };
       throw error;
     } finally {
       hooks.deregister();
@@ -63,8 +68,8 @@ class DecisionRunner {
     const tests = [];
     for (const file of Object.keys(suites)) {
       const start = performance.now();
-      const [failure] = await this.#run(file, undefined);
-      if (failure) throw new Error(failure);
+      const found = await this.#firstFailure(file, undefined);
+      if (found) throw new Error(found.failure);
       tests.push({ id: file, name: file, status: 0, timeSpentMs: performance.now() - start });
     }
     return { status: "complete", tests };
@@ -72,15 +77,21 @@ class DecisionRunner {
 
   async mutantRun({ activeMutant }) {
     const file = relative(process.cwd(), activeMutant.fileName).split(sep).join("/");
+    const unstable = [];
     try {
-      const failures = await this.#run(file, activeMutant.id);
-      if (!failures.length) return { status: "survived", nrOfTests: 1 };
-      // 乱数を扱うテストでは、最初に気付くテストが変わることがある。同じテストで再現したものだけを採用する。
-      const again = await this.#run(file, activeMutant.id);
-      const failure = failures.find((message) => again.includes(message));
-      return failure
-        ? { status: "killed", killedBy: [file], failureMessage: failure, nrOfTests: 1 }
-        : { status: "error", errorMessage: "再現しない失敗: " + failures.join(", ") };
+      for (let from = 0; ; from = unstable.at(-1).index + 1) {
+        const found = await this.#firstFailure(file, activeMutant.id, from);
+        if (!found) break;
+        // 乱数を扱うテストでは、同じ変異でも落ちないことがある。落ちたテストだけを、読み直してもう一度流し、同じ理由で落ちたもの
+        // だけを採用する。落ちなければ、次のテストから続ける。
+        const again = await this.#firstFailure(file, activeMutant.id, found.index, found.index + 1);
+        if (again?.failure === found.failure)
+          return { status: "killed", killedBy: [file], failureMessage: found.failure, nrOfTests: 1 };
+        unstable.push(found);
+      }
+      return unstable.length
+        ? { status: "error", errorMessage: `再現しない失敗: ${unstable.map((f) => f.failure).join(", ")}` }
+        : { status: "survived", nrOfTests: 1 };
     } catch (error) {
       return { status: "error", errorMessage: String(error) };
     }

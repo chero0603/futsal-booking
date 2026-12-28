@@ -364,7 +364,7 @@ export function button(tab: Tab, html: string, label: string, target = "") {
   for (const [, action = "", body = ""] of all(html, /<form method="post" action="([^"]*)"[^>]*>(.*?)<\/form>/gs)) {
     const buttons = all(body, /<button type="submit"(?: name="(\w+)" value="([^"]*)")?[^>]*>(.*?)<\/button>/g);
     const [, name, value = ""] = buttons.find((m) => text(m[3] ?? "") === label && action.startsWith(target)) ?? [];
-    if (name) return () => tab.post(action, { ...sentBy(body), [name]: text(value) });
+    if (name) return () => tab.post(text(action), { ...sentBy(body), [name]: text(value) });
   }
   return assert.fail(`「${label}」が無い`);
 }

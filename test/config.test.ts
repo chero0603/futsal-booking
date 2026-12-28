@@ -65,6 +65,7 @@ test("必須の項目だけなら、送信方法・スマホの通知・LINE・G
     ses: undefined,
     smtp: undefined,
     turnstileSecretKey: undefined,
+    expoAccessToken: undefined,
     review: undefined,
   });
 });
@@ -110,6 +111,30 @@ test("スマホの通知を外に送るのは、PUSH_TRANSPORT が expo のと�
   assert.equal(push("console", LOCAL), "console");
   for (const BASE_URL of [PROD, "http://192.168.1.10:8787"]) assert.equal(push("console", BASE_URL), "off", BASE_URL);
   for (const unknown of ["", "fcm"]) assert.equal(push(unknown, PROD), "off", unknown);
+});
+
+test("Expo のアクセストークンは、秘密の側にだけ置く。写し間違いで前後に付いた空白と改行は除き、要求に付けられない値なら、設定なしにする", () => {
+  const TOKEN = "expo-token_value.1";
+  const token = (EXPO_ACCESS_TOKEN: unknown) => load({ PUSH_TRANSPORT: "expo", EXPO_ACCESS_TOKEN });
+  for (const written of [TOKEN, ` ${TOKEN}\n`, `\r\n\u3000${TOKEN}\t`]) {
+    const { config, secrets } = token(written);
+    assert.equal(secrets.expoAccessToken, TOKEN, JSON.stringify(written));
+    assert.ok(!JSON.stringify(config).includes(TOKEN), "画面の処理に渡る設定には入れない");
+  }
+  for (const wrong of [
+    "",
+    " \n",
+    "expo-token\nvalue",
+    "expo token",
+    "expo\u0000token",
+    "トークン",
+    "expo-tokén",
+    1,
+    null,
+  ]) {
+    const { config, secrets } = token(wrong);
+    assert.deepEqual([config.push, secrets.expoAccessToken], ["expo", undefined], JSON.stringify(wrong));
+  }
 });
 
 test("SES は、送信元・リージョン・鍵の 2 つがそろったときだけ使う", () => {
