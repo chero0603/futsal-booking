@@ -11,14 +11,14 @@ import { addFacility, fits, fullDate, heading, openAs, openCourts, press, textOf
 import { B, db, q } from "./harness.mjs";
 import { step } from "./helpers.mjs";
 
-const OWNER = "sunahama-owner@example.com";
-const MEMBER = "sunahama-member@example.com";
-addFacility("sunahama", "すなはまフットサル", [
+const OWNER = "isonami-owner@example.com";
+const MEMBER = "isonami-member@example.com";
+addFacility("isonami", "いそなみフットサル", [
   { email: OWNER, role: "owner" },
   { email: MEMBER, role: "member" },
 ]);
-openCourts("sunahama", ["A"]);
-const STATS = `${B}/staff/t/sunahama/stats`;
+openCourts("isonami", ["A"]);
+const STATS = `${B}/staff/t/isonami/stats`;
 const today = dateOf(new Date());
 /** 先週の月曜と、その前の週の月曜 */
 const monday = addDays(today, -((weekdayOf(today) + 6) % 7) - 7);
@@ -26,26 +26,26 @@ const before = addDays(monday, -7);
 
 // 営業時間（10〜14 時）の控え。控えた日の印は、すべての施設に共通なので、ほかの項目が置いていれば、そのままにする
 for (let date = before; date < today; date = addDays(date, 1)) {
-  db.prepare('INSERT INTO "courtDay" VALUES (?, ?, ?, 240, ?)').run("sunahama", date, "sunahama-A", "[[600,840]]");
+  db.prepare('INSERT INTO "courtDay" VALUES (?, ?, ?, 240, ?)').run("isonami", date, "isonami-A", "[[600,840]]");
   db.prepare('INSERT OR IGNORE INTO "courtDayRun" ("date") VALUES (?)').run(date);
 }
 let booked = 0;
 function addPerson(id, name) {
   db.prepare(
-    `INSERT INTO "customer" ("id", "tenantId", "name", "phone", "createdAt") VALUES (?, 'sunahama', ?, '', '2026-01-01T00:00:00.000Z')`,
+    `INSERT INTO "customer" ("id", "tenantId", "name", "phone", "createdAt") VALUES (?, 'isonami', ?, '', '2026-01-01T00:00:00.000Z')`,
   ).run(id, name);
   return id;
 }
 /** 来て、受付を済ませた予約。person を決めなければ、その施設ではじめての人 */
 function visit(date, start, end, person) {
-  const id = `sunahama-${++booked}`;
+  const id = `isonami-${++booked}`;
   const [from, to] = [start, end].map((hour) => timeOf(date, hour * 60).toISOString());
   db.prepare(
     `INSERT INTO "booking" ("id", "tenantId", "courtId", "customerId", "startAt", "endAt", "kind", "price", "fees", "teamName", "showName",
-       "code", "status", "createdAt") VALUES (?1, 'sunahama', 'sunahama-A', ?5, ?2, ?3, 'general', 8000, '[]', '', 0, ?4, 'arrived', ?2)`,
+       "code", "status", "createdAt") VALUES (?1, 'isonami', 'isonami-A', ?5, ?2, ?3, 'general', 8000, '[]', '', 0, ?4, 'arrived', ?2)`,
   ).run(id, from, to, String(70310000 + booked), person ?? addPerson(id, "来た 人"));
   db.prepare(
-    `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "bookingId") VALUES (?1, 'sunahama', 'sunahama-A', ?2, ?3, ?1)`,
+    `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "bookingId") VALUES (?1, 'isonami', 'isonami-A', ?2, ?3, ?1)`,
   ).run(id, from, to);
 }
 // 先週は、金曜の 12〜14 時だけが空いていた（26 ÷ 28 時間）。その前の週は、月曜だけ（4 ÷ 28 時間）
@@ -81,7 +81,7 @@ async function fitsAt(width, hasTable = true) {
 await step(
   "「その他」から「数字」を開くと、先週の数字と、前の週との差が出る。数え方を開ける。幅 320px でも 390px でも、はみ出さない",
   async () => {
-    await page.goto(`${B}/staff/t/sunahama/more`);
+    await page.goto(`${B}/staff/t/isonami/more`);
     await page.locator("main").getByRole("link", { name: "数字", exact: true }).click();
     await page.waitForURL(STATS);
     await heading(page, "数字");
@@ -167,7 +167,7 @@ for (const [i, title, capacity, people] of [
 ]) {
   const times = [18, 20].map((hour) => timeOf(addDays(monday, i), hour * 60));
   addEntry(
-    addEvent("sunahama", `event-${i}`, times, {
+    addEvent("isonami", `event-${i}`, times, {
       courts: ["A"],
       prices: { general: { visitor: 1000, member: 1000 } },
       title,
@@ -179,7 +179,7 @@ for (const [i, title, capacity, people] of [
 /** 使う日の days 日前に、by が取り消した予約 */
 function cancel(days, by) {
   visit(monday, 20 + days, 21 + days);
-  const id = `sunahama-${booked}`;
+  const id = `isonami-${booked}`;
   db.prepare(
     `UPDATE "booking" SET "status" = 'canceled', "price" = 0, "cancelFee" = 0, "canceledAt" = ?, "canceledBy" = ? WHERE "id" = ?`,
   ).run(timeOf(addDays(monday, -days), 12 * 60).toISOString(), by, id);
@@ -187,7 +187,7 @@ function cancel(days, by) {
 }
 cancel(1, "customer");
 cancel(4, "staff");
-const gone = addPerson("sunahama-gone", "岬 しばらくぶり");
+const gone = addPerson("isonami-gone", "岬 しばらくぶり");
 for (const days of [70, 80]) visit(addDays(today, -days), 10, 12, gone);
 
 /** 内訳の画面の、並びの行 */
@@ -250,13 +250,13 @@ await step("埋まり具合の低いイベントから並び、同じ名前は�
   );
   for (const width of [320, 390]) await fitsAt(width, false);
   await ranksOf(0).first().getByRole("link").click();
-  await page.waitForURL(`${B}/staff/t/sunahama/events/sunahama-event-1`);
+  await page.waitForURL(`${B}/staff/t/isonami/events/isonami-event-1`);
   await heading(page, SERIES);
   await page.goBack();
   await page.getByRole("link", { name: "イベント別に戻る", exact: true }).click();
   await heading(page, "イベント別");
   await page.getByRole("link", { name: "ミックス大会", exact: true }).click();
-  await page.waitForURL(`${B}/staff/t/sunahama/events/sunahama-event-2`);
+  await page.waitForURL(`${B}/staff/t/isonami/events/isonami-event-2`);
 });
 
 await step("足が遠のいた人の名前を押すと、お客さんの画面が開く。戻って、CSV に書き出せて、記録に残る", async () => {
@@ -266,7 +266,7 @@ await step("足が遠のいた人の名前を押すと、お客さんの画面�
   const last = addDays(today, -70);
   assert.deepEqual(await detailsOf(0), [`岬 しばらくぶり 3 か月に 2 回 最後は ${longDate(last).split("（")[0]}`]);
   await page.getByRole("link", { name: "岬 しばらくぶり", exact: true }).click();
-  await page.waitForURL(`${B}/staff/t/sunahama/customers/sunahama-gone`);
+  await page.waitForURL(`${B}/staff/t/isonami/customers/isonami-gone`);
   await page.goBack();
   const [file] = await Promise.all([page.waitForEvent("download"), press(page, "CSV に書き出す")]);
   assert.equal(file.suggestedFilename(), `suuji-away-${monday}-${sunday}.csv`);
@@ -275,7 +275,7 @@ await step("足が遠のいた人の名前を押すと、お客さんの画面�
     `\uFEFF"名前","3 か月の来店（回）","最後に来た日"\r\n"岬 しばらくぶり","2","${last}"\r\n`,
   );
   assert.deepEqual(
-    q(`SELECT "detail" FROM "auditLog" WHERE "tenantId" = 'sunahama' AND "action" = 'stats.export'`).map(
+    q(`SELECT "detail" FROM "auditLog" WHERE "tenantId" = 'isonami' AND "action" = 'stats.export'`).map(
       (v) => v.detail,
     ),
     [`足が遠のいた人、${[monday, sunday].map((date) => longDate(date).split("（")[0]).join("〜")}、1 人`],
