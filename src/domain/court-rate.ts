@@ -103,9 +103,11 @@ export function daysText(days: number[]): string {
     .join("・");
 }
 
-/** 金額の書き方（例: 8,000）。金額ごとに作り直すと遅いので、1 つを使い回す */
-const amounts = new Intl.NumberFormat("ja-JP");
-export const yen = (amount: number) => `${amounts.format(amount)}円`;
+/** 数の書き方。数ごとに作り直すと遅いので、1 つを使い回す */
+const numbers = new Intl.NumberFormat("ja-JP");
+/** 桁を区切った数（例: 8,000） */
+export const commas = (value: number) => numbers.format(value);
+export const yen = (amount: number) => `${commas(amount)}円`;
 /** 種類ごとの料金を、画面に出す文にする。kinds の順で、金額の無い種類は出さない */
 export const priceLines = (prices: CourtRate["prices"], kinds: Pick<RateKind, "id" | "name">[]) =>
   kinds.flatMap(({ id, name }) => {

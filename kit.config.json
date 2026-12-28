@@ -59,6 +59,7 @@
         "test/phone.test.ts",
         "test/field-rules.test.ts"
       ],
+      "src/domain/import-events.ts": ["test/import.test.ts"],
       "src/domain/member.ts": ["test/member.test.ts", "test/mail.test.ts"],
       "src/domain/push.ts": ["test/push-text.test.ts"],
       "kit/gate.ts": ["test/kit/verify-gate.test.ts", "test/kit/merge-gate.test.ts"]

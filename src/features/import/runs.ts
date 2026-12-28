@@ -47,6 +47,16 @@ export const RUN_KINDS: Record<ImportKind, RunKind> = {
     none: "この回で入った休業は、もうありません。",
     cancel: (store, ...run) => store.importUses.cancelClosures(...run),
   },
+  events: {
+    countText: (count) => `イベント ${count} 件`,
+    before: (count, gone, kept) => [
+      `この回で入ったイベントは、${count} 件です。取り消すと、${gone} 件を消して、コートを空けます。お客さんにメールは送りません。${kept}${NO_RETURN}`,
+    ],
+    keptText: (kept, verb) =>
+      `申し込み（取り消したものも）かキャンセル待ちが入ったイベント・取り込んだ後に直したイベント・もう終わったイベントの ${kept} 件は、${verb}。`,
+    none: "この回で入ったイベントは、もうありません。",
+    cancel: (store, ...run) => store.importEvents.cancel(...run),
+  },
 };
 
 /** 回の画面のパス。まだ 1 つも届いていない回でも、種類が分かるように付ける（お客さんなら付けない） */

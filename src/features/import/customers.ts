@@ -96,7 +96,7 @@ export const customers: SheetOf<Row> = {
   guess: guessColumns,
   isHeading: hasHeadings,
   columnErrors: contactColumns,
-  headings: [...FIELDS.map(({ label }) => label), "理由"],
+  headings: () => [...FIELDS.map(({ label }) => label), "理由"],
   rowsOf: peopleRows,
   nameIn: () => "",
   async partOf(c, o, { rows, sent, runs, done }) {

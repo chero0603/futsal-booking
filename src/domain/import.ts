@@ -1,4 +1,4 @@
-// 他社から移すお客さんの名簿と、先の予約と休業の表の読み方（docs/booking-staff.md「取り込み」）。表の行の分け方は、画面のスクリプト
+// 他社から移すお客さんの名簿と、先の予約と休業の表の読み方（docs/booking-staff.md「取り込み」。イベントは import-events.ts）。表の行の分け方は、画面のスクリプト
 // （src/client/import-rules.client.js）も同じ。両者が同じ結果になることは test/import.test.ts が確かめる
 import { type CourtRate, DAY_END, MAX_TOTAL, quote } from "./court-rate.ts";
 import { plainCell } from "./csv.ts";
@@ -9,15 +9,15 @@ import { addDays, daysBetween, timeOf } from "./jst.ts";
 import { canEnter, LEDGER_DAYS, lentChecker } from "./ledger.ts";
 import { longDate } from "./schedule.ts";
 
-/** 取り込めるもの（"importRun" の "kind"）。お客さんの名簿・予約・休業 */
-export const IMPORT_KINDS = ["customers", "bookings", "closures"] as const;
+/** 取り込めるもの（"importRun" の "kind"）。お客さんの名簿・予約・休業・イベント */
+export const IMPORT_KINDS = ["customers", "bookings", "closures", "events"] as const;
 export type ImportKind = (typeof IMPORT_KINDS)[number];
 
 /**
  * 1 回の処理で確かめて、入れられる行の数。1 回にかかる CPU を減らすためで（無料プランの上限は 10 ms）、日時・料金・重なりも確かめる
- * 予約と休業は、お客さんの半分にする。スクリプトは、この数ずつに分けて送る
+ * ほかのものは、お客さんの半分にする。スクリプトは、この数ずつに分けて送る
  */
-export const MAX_PARTS: Record<ImportKind, number> = { customers: 100, bookings: 50, closures: 50 };
+export const MAX_PARTS: Record<ImportKind, number> = { customers: 100, bookings: 50, closures: 50, events: 50 };
 
 /** 引用符で囲んだ値。タブとカンマの、どちらで分ける表か、まだ分からないとき。閉じていない「"」の後が長くても、読み切れる形にする */
 const QUOTED = /(?<![^,\t\n])"[^"]*(?:""[^"]*)*"(?=[,\t\n])/g;
@@ -106,7 +106,8 @@ const PERSON = [
   { id: "phone", label: "電話番号" },
   { id: "email", label: "メールアドレス" },
 ] as const;
-const PLACE = [
+/** 日時とコートの列 */
+export const PLACE = [
   { id: "date", label: "日付" },
   { id: "start", label: "始まりの時刻" },
   { id: "end", label: "終わりの時刻" },
@@ -169,7 +170,7 @@ const plainHeading = (text: string) =>
     .replace(/漢字|必須|任意/g, "");
 
 /** 1 行目（first）から、headings のうち、はじめに見つかったものの列の番号を引く。同じ見出しが 2 つあれば、どちらか分からないので空 */
-function columnFinder(first: string[]) {
+export function columnFinder(first: string[]) {
   const texts = first.map(plainHeading);
   return (headings: string[]) => {
     const found = headings.find((text) => texts.includes(text)) ?? "";
@@ -191,7 +192,8 @@ export function guessColumns(first: string[]): Record<(typeof COLUMNS)[number]["
   };
 }
 
-function guessPlace(first: string[]): Record<(typeof PLACE)[number]["id"], string> {
+/** 日時とコートの列の番号 */
+export function guessPlace(first: string[]): Record<(typeof PLACE)[number]["id"], string> {
   const at = columnFinder(first);
   return { date: at(DATE), start: at([...START, ...HOURS]), end: at(END), court: at(COURT) };
 }
@@ -210,7 +212,9 @@ export const guessClosureColumns = (first: string[]): Record<(typeof CLOSURE_COL
 
 const NAME_HEADINGS = [...FULL_NAME, ...NAME, ...NAME_PAIRS.map(({ family }) => family)];
 const USE_HEADINGS = [...NAME_HEADINGS, ...BOOKER, ...DATE, ...START, ...HOURS, ...END];
-const hasOne = (first: string[], headings: string[]) => first.some((text) => headings.includes(plainHeading(text)));
+/** 1 行目に、headings のどれかがあるか */
+export const hasOne = (first: string[], headings: string[]) =>
+  first.some((text) => headings.includes(plainHeading(text)));
 /** 1 行目が見出しらしいか（名前の列の見出しがあるか）。はじめの選択に使うだけで、画面で選び直せる */
 export const hasHeadings = (first: string[]) => hasOne(first, NAME_HEADINGS);
 /** hasHeadings と同じ。予約と休業の表（名前か日付か時刻の列の見出しがあるか） */
@@ -377,7 +381,8 @@ function clockIn({ noon, after, hour, minute, half, more }: Partial<Record<strin
   const isWrong = (noon && after) || (mark && Number(hour) > 12) || minutes >= 60 || time > DAY_END;
   return isWrong ? undefined : time;
 }
-function readMoment(text: string): Moment | null {
+/** 書いてある日付（無ければ空）と時刻（無ければ null）。読めなければ null */
+export function readMoment(text: string): Moment | null {
   const found = text.match(MOMENT)?.groups;
   if (!text || !found) return null;
   const [date, time] = [dayIn(found), clockIn(found)];
@@ -481,6 +486,13 @@ export function matchName(name: string, choices: { id: string; name: string }[])
 /** もう終わったか（使っている最中は、終わっていない） */
 export const isOver = ({ date, end }: Omit<Span, "start">, now: Date) => timeOf(date, end) <= now;
 
+/** 刻みに合わない時刻のわけ */
+export function stepRefusal({ start, end }: Omit<Span, "date">, step: number): Refusal | null {
+  if (start % step === 0 && end % step === 0) return null;
+  const message = `時刻は、${duration(step)}ごとにしてください（設定の「予約の受け方」で変えられます）。`;
+  return { field: "start", message };
+}
+
 type Limits = { step: number; today: string };
 /** 台帳から入れられる日と、刻みの時刻か。料金より先に見る（料金は 15 分ごとに数えるので） */
 function limitRefusal({ date, start, end }: Span, { step, today }: Limits): Refusal | null {
@@ -488,9 +500,7 @@ function limitRefusal({ date, start, end }: Span, { step, today }: Limits): Refu
     const last = longDate(addDays(today, LEDGER_DAYS));
     return { field: "date", message: `今日から 1 年先（${last}）までの日付にしてください。` };
   }
-  if (start % step === 0 && end % step === 0) return null;
-  const message = `時刻は、${duration(step)}ごとにしてください（設定の「予約の受け方」で変えられます）。`;
-  return { field: "start", message };
+  return stepRefusal({ start, end }, step);
 }
 const NO_RATE = "この時間の料金がありません。時刻か料金の種類を直すか、先に、設定でコートの料金を足してください。";
 /** 予約を入れられないわけ。rates はコートの料金、kind は料金の種類。表に金額が書いてあっても、料金の無い時間には入れない */
