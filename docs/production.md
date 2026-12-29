@@ -271,12 +271,11 @@ npx wrangler whoami
 D1 を前の状態に戻すと（[Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/)）、その後に消した人の情報も戻ります。次の順で、もう一度消します。5 が終わるまでは、戻った人にもお知らせのメールが届くことがあるので、続けて行います。
 
 1. **自動の削除を止める**: 上の「消す設定にする」の 3 と 4 と同じ順で、`AUTO_ERASE` を空にしてデプロイします。ログアウトはせず、続けて 2 に進みます。AI エージェントを動かすのは、ログアウトしてからです
-2. **いまの状態を控える**: ホームに `kept.sql` ができます。入るのは、人・ログイン方法・スタッフの所属の番号と、控えた時刻と、この 30 日にアドレスを変えた会員のいまのアドレスです。名前とほかの連絡先は入りません。3 つめの出力（役割の変更・停止など）は、4 でやり直すために控えます
+2. **いまの状態を控える**: ホームに `kept.sql` ができます。入るのは、番号・控えた時刻・役割や停止の状態と、この 31 日にアドレス・電話番号・停止の状態が変わった会員の、いまのアドレス・電話番号・停止の理由です。流す SQL は `scripts/restore/` にあり、することは各ファイルの先頭に書いてあります（確かめるのは `test/restore-db.test.ts`）
 
 ```bash
-npx wrangler d1 execute futsal-booking --remote --command "CREATE TABLE kept (type, id, email); INSERT INTO kept VALUES ('at', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL); INSERT INTO kept SELECT 'user', id, iif(id IN (SELECT targetId FROM auditLog WHERE action IN ('account.change_email', 'member.change_email') AND createdAt > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-30 days')), email, NULL) FROM user; INSERT INTO kept SELECT 'customer', id, NULL FROM customer; INSERT INTO kept SELECT 'login', id, NULL FROM account; INSERT INTO kept SELECT 'login', id, NULL FROM passkey; INSERT INTO kept SELECT 'login', id, NULL FROM staffPasskey; INSERT INTO kept SELECT 'login', id, NULL FROM adminPasskey; INSERT INTO kept SELECT 'login', id, NULL FROM tenantMember; INSERT INTO kept SELECT 'merged', replace(detail, '消えたほうの ID ', ''), NULL FROM auditLog WHERE action = 'customer.merge' AND detail IS NOT NULL"
+npx wrangler d1 execute futsal-booking --remote --file=scripts/restore/1-keep.sql
 npx wrangler d1 export futsal-booking --remote --table=kept --output="$HOME/kept.sql"
-npx wrangler d1 execute futsal-booking --remote --command "SELECT createdAt, action, targetId, tenantId, detail FROM auditLog WHERE action IN ('admin.disable', 'tenant.disable', 'tenant.renew_checkin', 'staff.change_role', 'staff.remove', 'member.suspend', 'member.remove_phone', 'booking.unshare') AND createdAt > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-30 days') ORDER BY createdAt"
 ```
 
 3. **戻す**: 時刻は、戻したい時点です。出力に出る、戻す前の印（bookmark）を控えます。まちがえたら、その印に戻せます。戻した時点より後にデプロイしていたら、`npm run deploy` で、マイグレーションを当て直します
@@ -285,37 +284,42 @@ npx wrangler d1 execute futsal-booking --remote --command "SELECT createdAt, act
 npx wrangler d1 time-travel restore futsal-booking --timestamp=2027-01-01T03:00:00+09:00
 ```
 
-4. **取り消したものを、もう一度取り消す**: 戻した後は、無効にしたログインや招待も生き返り、失くした端末や、前のアドレスを読める人が入れます。控えを入れて、全員のログインと、使われていない招待と、控えに無いログイン方法（パスキー・LINE・Google）・スタッフの所属を消し、会員のアドレスをいまのものにします。みんな、もう一度ログインします。要る招待は、送り直します
+4. **取り消したものを、もう一度取り消す**: 戻すと、無効にしたログインや招待、外したスタッフも生き返るので、控えを入れて、いまの状態に合わせます。全員がログアウトし、使われていない招待と、予約の共有のリンクは、すべて無効になります。要るものは、送り直し・共有し直しです
 
 ```bash
 npx wrangler d1 execute futsal-booking --remote --file="$HOME/kept.sql"
-npx wrangler d1 execute futsal-booking --remote --command "DELETE FROM session; DELETE FROM staffSession; DELETE FROM adminSession; UPDATE tenantInvitation SET status = 'canceled' WHERE status = 'pending'; UPDATE adminUser SET inviteExpiresAt = NULL; DELETE FROM account WHERE id NOT IN (SELECT id FROM kept); DELETE FROM passkey WHERE id NOT IN (SELECT id FROM kept); DELETE FROM staffPasskey WHERE id NOT IN (SELECT id FROM kept); DELETE FROM adminPasskey WHERE id NOT IN (SELECT id FROM kept); DELETE FROM tenantMember WHERE id NOT IN (SELECT id FROM kept) AND (role <> 'owner' OR organizationId IN (SELECT organizationId FROM tenantMember WHERE role = 'owner' AND id IN (SELECT id FROM kept))); UPDATE user SET email = k.email FROM kept k WHERE k.id = user.id AND k.email <> user.email AND NOT EXISTS (SELECT 1 FROM user o WHERE o.email = k.email)"
+npx wrangler d1 execute futsal-booking --remote --file=scripts/restore/2-cut.sql
+npx wrangler d1 execute futsal-booking --remote --file=scripts/restore/3-sync.sql
+npx wrangler d1 execute futsal-booking --remote --file=scripts/restore/4-gone.sql
 ```
 
-   続けて、2 で控えた 3 つめの出力のうち、戻した時点より後のものを、画面でもう一度行います（管理者・施設・会員の停止、受付の QR の作り直し、役割の変更、電話番号を外す、予約の共有の停止）。スタッフの解除は、いまの代表者がいなくなった施設だけです（代表者を招待し直してから、前の代表者を外す）
-
-5. **控えに無い人を消す**: 消す人の一覧（表 `gone`）を作り、中身を見ます。控えた後に登録した人は、一覧に入りません
+5. **控えに無い人を消す**: 消す人の一覧（`goneList`）を見ます。控えた後に登録した人は入りません
 
 ```bash
-npx wrangler d1 execute futsal-booking --remote --command "CREATE TABLE gone AS SELECT 'customer' AS type, id, id IN (SELECT id FROM kept WHERE type = 'merged') AS merged FROM customer WHERE name <> '' AND createdAt < (SELECT id FROM kept WHERE type = 'at') AND id NOT IN (SELECT id FROM kept WHERE type = 'customer') UNION ALL SELECT 'user', id, 0 FROM user WHERE createdAt < (SELECT id FROM kept WHERE type = 'at') AND id NOT IN (SELECT id FROM kept WHERE type = 'user')"
-npx wrangler d1 execute futsal-booking --remote --command "SELECT c.tenantId, g.id, g.merged, (SELECT count(*) FROM booking b WHERE b.customerId = g.id AND b.status = 'booked' AND b.startAt > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) + (SELECT count(*) FROM eventEntry n JOIN event e ON e.id = n.eventId WHERE n.customerId = g.id AND n.status = 'booked' AND e.startAt > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) AS coming FROM gone g JOIN customer c ON c.id = g.id WHERE g.type = 'customer'"
+npx wrangler d1 execute futsal-booking --remote --command "SELECT * FROM goneList"
 ```
 
-   - `merged` が 1 の人は、スタッフが 1 人にまとめて消えた人なので、下の文でも消えません。予約（`coming`）は取り消さず、施設に、もう一度まとめてもらいます
-   - `merged` が 0 で、`coming` が 1 以上の人は、退会のときに、これからの予約を取り消しています。施設に、台帳で取り消してもらいます（取り消さずに消すと、だれのものか分からない予約が残る）。待つあいだは、「7. ログアウトする」を行います。戻した後に本人が入れた予約なら、取り消さずに、その人を `gone` から外します
-   - まちがって消した人を戻すために戻したのなら、その人を `gone` から外します（外さないと、もう一度消える）。会員なら、会員の番号（`type` が `user`）と、お客さんの番号の両方です
-   - 外す文は、`DELETE FROM gone WHERE id = '<番号>'` です。下の 1 つめの文は、戻した後にログインし直した会員を外します。消す直前に、上の一覧をもう一度見て、`merged` が 0 の人の `coming` が、すべて 0 なのを確かめます
+   - `merged` が 1 の人は、1 人にまとまって消えた人なので、消えません。予約（`coming`）は取り消さず、施設に、もう一度まとめてもらいます
+   - `merged` が 0 で、`coming`（これからの予約の数）が 1 以上の人は、退会のときに、予約を取り消しています。施設に、台帳で取り消してもらいます。取り消すまでは、次の文でも消えません。戻した後に本人が入れた予約なら、取り消さずに、その人を外します
+   - まちがって消した人を戻すために戻したのなら、その人を外します（外さないと、もう一度消える）。会員なら、`userId` と `id` の両方です。外す文は、`DELETE FROM gone WHERE id = '<番号>'` です
+
+   見終えたら、消します。戻した後にログインし直した会員は、消えません。最後の文（`leftOver`）が何も出さなくなるまで、残ったものを直して、3 つの文を流し直します。待つあいだは、「7. ログアウトする」を行います
 
 ```bash
-npx wrangler d1 execute futsal-booking --remote --command "DELETE FROM gone WHERE id IN (SELECT userId FROM session UNION ALL SELECT id FROM customer WHERE userId IN (SELECT userId FROM session))"
-npx wrangler d1 execute futsal-booking --remote --command "DELETE FROM customer WHERE id IN (SELECT id FROM gone WHERE type = 'customer' AND merged = 0)"
-npx wrangler d1 execute futsal-booking --remote --command "DELETE FROM user WHERE id IN (SELECT id FROM gone WHERE type = 'user')"
+npx wrangler d1 execute futsal-booking --remote --file=scripts/restore/5-erase.sql
+npx wrangler d1 execute futsal-booking --remote --file=scripts/restore/3-sync.sql
+npx wrangler d1 execute futsal-booking --remote --command "SELECT * FROM leftOver"
 ```
+
+   - 会員のアドレスか電話番号: いまのものを、消さずに残した会員が使っているので、外してあります。本人に確かめて、アドレスは管理画面で、電話番号は本人の画面で入れ直します
+   - 前の代表者が残る施設: いまの代表者が、戻した時点より後に参加しています。管理画面で代表者を招待し直し、その人に、前の代表者を外してもらいます
+
+   施設には、戻した時点より後の操作が消えたことを知らせます。お客さんのアドレスを直していたら、もう一度直してもらいます（まちがえたアドレスの人に、予約が見えるため）
 
 6. **片付ける**: 控えを、D1 とこの PC から消し、「7. ログアウトする」を行います
 
 ```bash
-npx wrangler d1 execute futsal-booking --remote --command "DROP TABLE kept; DROP TABLE gone"
+npx wrangler d1 execute futsal-booking --remote --file=scripts/restore/6-clean.sql
 rm "$HOME/kept.sql"
 ```
 
