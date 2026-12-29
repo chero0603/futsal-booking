@@ -127,7 +127,7 @@ test("できなかったログイン・ログアウト・パスキーの登録�
   await tab.post("/staff/login", { email: OWNER });
   await app.settle();
   assert.equal((await tab.post("/staff/login/verify", { otp: wrongCode(app) })).status, 400);
-  assert.equal((await enterCode(app, iphone(app), "staff", "stranger@example.jp", "000000")).status, 400);
+  assert.equal((await enterCode(app, iphone(app), "staff", "stranger@example.jp", wrongCode(app))).status, 400);
   for (const who of ["staff", "admin"] as const) {
     assert.equal((await tab.post(`/${who}/logout`)).location, `/${who}/login`, "ログインしていない");
     assert.notEqual(await passkeySignIn(tab, authenticator(), `/${who}`), 200, "登録していないパスキー");

@@ -9,7 +9,19 @@ import { z } from "zod";
 import { maskEmail } from "../src/domain/email.ts";
 import { type App, startApp } from "./app.ts";
 import { writtenRows } from "./d1.ts";
-import { addMember, answerAs, CODE_REFUSED, hideMarks, lastCode, MINUTE, rows, signInWith, TARO } from "./flows.ts";
+import {
+  addMember,
+  answerAs,
+  CODE_REFUSED,
+  hideCode,
+  hideMarks,
+  lastCode,
+  MINUTE,
+  rows,
+  signInWith,
+  TARO,
+  wrongCode,
+} from "./flows.ts";
 import { T0 } from "./helpers.ts";
 
 const GUEST = "new@example.jp";
@@ -59,9 +71,6 @@ async function failFrom(app: App, at: number, run: () => Promise<unknown>) {
   return count > at;
 }
 
-/** 違うコード。アドレスを入れた人に届いたかもしれないコードとは、重ならないようにする */
-const wrongFor = (app: App) => (app.mails().some(({ subject }) => subject.includes("000000")) ? "111111" : "000000");
-
 /**
  * LINE で会員登録を始めた人。登録の画面と、ログインの画面に、email を入れる。見えた応答（アドレスと、入れた違うコードは伏せる）と、届いた
  * メールの数、問い合わせと、それぞれで書いた行の数を残す
@@ -73,7 +82,7 @@ async function visitor(t: TestContext, app: App, email: string) {
   answer.mock.restore();
   const before = app.mails().length;
   const seen: object[] = [];
-  const miss = () => tab.post("/signup/verify", { otp: wrongFor(app) });
+  const miss = () => tab.post("/signup/verify", { otp: wrongCode(app) });
   const resend = () => tab.post("/signup/resend");
   /** 別のタブで、名前を直して送り直す */
   const edit = () => tab.post("/signup", { username: "はなこ2", email });
@@ -91,7 +100,7 @@ async function visitor(t: TestContext, app: App, email: string) {
     "login:enter": () => tab.post("/login/email", { email }),
     "login:open": () => tab.get(loginCode),
     "login:resend": () => tab.post("/login/email/resend"),
-    "login:miss": () => tab.post("/login/email/verify", { otp: wrongFor(app) }),
+    "login:miss": () => tab.post("/login/email/verify", { otp: wrongCode(app) }),
   };
   /** names（空白で区切り、「*4」なら 4 回）の操作を、順に行う */
   const watch = async (names: string) => {
@@ -106,7 +115,7 @@ async function visitor(t: TestContext, app: App, email: string) {
       const isOver = location?.startsWith("/login?") ?? false;
       assert.equal(isOver, step.startsWith("cancel") || step.endsWith(":canceled"), "登録の途中でなくなっている");
       if (step === "login:enter" && location) loginCode = location;
-      const shown = hideMarks(text).replaceAll(email, "＊").replaceAll(wrongFor(app), "違うコード");
+      const shown = hideCode(hideMarks(text)).replaceAll(email, "＊");
       seen.push({
         step,
         status,

@@ -7,7 +7,7 @@ import { setTimeout } from "node:timers/promises";
 import { maskEmail } from "../src/domain/email.ts";
 import { SIGNUP_COOKIE_MAX_AGE_SEC, signUpDataSchema } from "../src/domain/signup.ts";
 import { type App, startApp } from "./app.ts";
-import { answerAs, lastCode, pendingRows, rows, screen, signIn, signInWith, type Tab } from "./flows.ts";
+import { answerAs, hasSameCode, lastCode, pendingRows, rows, screen, signIn, signInWith, type Tab } from "./flows.ts";
 
 const EMAIL = "hanako@example.jp";
 const FORM = { username: "はなこ" };
@@ -488,6 +488,10 @@ test("届いたコードを確かめている間の、どの問い合わせの�
       app.hook.before = () => {};
       await app.settle();
       if (!isHit) break;
+      if (hasSameCode(app, 0)) {
+        place--;
+        continue;
+      }
       const at = `${name}（${place} 番め）`;
       const [user] = app.db.prepare('SELECT "email", "username", "iconKey" FROM "user"').all();
       const drafts = [...app.icons.keys()].filter((key) => DRAFT.test(key)).length;
@@ -679,6 +683,10 @@ for (const how of ["送っている", "送り直している"] as const)
           await (how === "送っている" ? enter() : tab.post("/signup/resend"));
           app.hook.before = () => {};
           if (!isHit) break;
+          if (hasSameCode(app, 0)) {
+            place--;
+            continue;
+          }
           const at = `${username}・${name}（${place} 番め）`;
           await finishShown(app, tab, at);
           assert.deepEqual([registered(app).length, drafts(app)], [1, 0], at);

@@ -296,9 +296,10 @@ test("入力を断られた画面からのログアウトと「この端末で�
 test("アプリに渡す、使っている人の印は、同じ人なら、前のはじめの印がある。別の人なら無い。ログインか、登録なしの確認が切れると、ログイン画面でも、だれでも開ける画面でも、空になる", async (t) => {
   // 会員登録の途中の情報の期限は、データベースの時計で見るので、いまの時刻にする
   const app = umi(t, Date.now());
-  // 印（乱数に見える文字列）に、偶然には並ばない長さの番号にする。u1 だと、漏れていなくても、まれに並ぶ
-  const memberId = "member-0123456789";
-  addMember(app, { id: memberId });
+  // 印（乱数に見える文字列）に、偶然には並ばない長さの番号と名前にする。u1 や taro だと、漏れていなくても、まれに並ぶ
+  const [memberId, taroName, jiroName] = ["member-0123456789", "taro-0123456789", "jiro-0123456789"];
+  const [taroEmail, jiroEmail] = [`${taroName}@example.jp`, `${jiroName}@example.jp`];
+  addMember(app, { id: memberId, email: taroEmail });
   const tab = inApp(app.browser());
   /** 画面の印。どの画面でも同じ */
   const marks = async (...paths: string[]) => {
@@ -316,20 +317,20 @@ test("アプリに渡す、使っている人の印は、同じ人なら、前�
   };
   assert.deepEqual(await nobody(), []);
 
-  await logIn("jiro@example.jp");
+  await logIn(jiroEmail);
   const guest = await marks("/f/umi", "/reservations", "/signup");
   // 「別のアドレスにする」で開くログイン画面では、まだ続いている
   assert.deepEqual(await marks("/login"), guest);
-  await logIn(TARO);
+  await logIn(taroEmail);
   const taro = await marks("/f/umi", "/reservations", "/mypage");
   assert.deepEqual([guest.length, taro.length, isSame(guest, taro), isSame(taro, guest)], [1, 2, false, false]);
-  for (const known of ["taro", "jiro", memberId])
+  for (const known of [taroName, jiroName, memberId])
     assert.ok(![...guest, ...taro].some((mark) => mark.includes(known)), `だれかは読めない: ${known}`);
 
   // 期限が切れるか、ほかの端末からログアウトされる
   app.db.exec('DELETE FROM "session"');
   assert.deepEqual(await nobody(), []);
-  await logIn(TARO);
+  await logIn(taroEmail);
   assert.deepEqual(await marks("/f/umi"), taro, "ログインし直しても同じ");
   // アドレスを変えても、同じ人
   app.db.exec(`UPDATE "user" SET "email" = 'new@example.jp'`);
@@ -337,11 +338,11 @@ test("アプリに渡す、使っている人の印は、同じ人なら、前�
   assert.deepEqual([moved[0], isSame(taro, moved), moved[1] === taro[1]], [taro[0], true, false]);
 
   await tab.post("/logout");
-  await logIn("jiro@example.jp");
+  await logIn(jiroEmail);
   t.mock.timers.tick(60 * MINUTE);
   assert.deepEqual(await nobody(), [], "登録なしの確認が切れた");
   // 確かめたアドレスで会員になっても、同じ人
-  await logIn("jiro@example.jp");
+  await logIn(jiroEmail);
   await tab.post("/signup", { username: "じろう" });
   const joined = await marks("/f/umi", "/mypage");
   assert.deepEqual([joined.length, isSame(guest, joined), isSame(taro, joined)], [2, true, false]);
