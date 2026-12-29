@@ -277,7 +277,7 @@ export function startApp(
           const known = personal();
           assertSafe(res, bindings.config.secure, known);
           const codes = known.filter((value) => /^\d{6}$/.test(value));
-          assertNoCode(body, [...codes, ...hidden], sent);
+          assertNoCode(body.replaceAll(WHOLE_MARK, ""), [...codes, ...hidden], sent);
           return { res, body };
         },
         signUpMark,
@@ -287,6 +287,8 @@ export function startApp(
 
 /** 画面のどのフォームにも付く、使う人の印（src/http/views/layout.ts の markForms） */
 const FORM_MARK = / name="(for-[\w-]{43})"><input type="hidden" name="\1" disabled>/g;
+/** 文の中の日付・時刻・数と単位などを囲む印（src/http/views/whole.ts の keepWhole）。ほかの所で書いた「<」は、エスケープされるので、これにはならない */
+const WHOLE_MARK = /<\/?w-(?:one|run)>/g;
 
 /**
  * Cookie を持つブラウザ（タブは同じ Cookie を使う）。headers に足したヘッダーと、Cloudflare の位置情報 cf を、要求のたびに付ける。
@@ -327,10 +329,13 @@ function browser(
     const location = moved ? (res.headers.get("location")?.replace(origin, "") ?? null) : null;
     return { status: res.status, location, headers: res.headers, html };
   };
-  /** 画面は、フォームの印を外して読む（印は、人ごと・秘密ごとに違うので、画面をまるごと比べられなくなる） */
+  /**
+   * 画面は、フォームの印と、折らないものの印を外して読む（フォームの印は、人ごと・秘密ごとに違うので、画面をまるごと比べられなくなる。折らないものの
+   * 印が文の途中に残ると、出ていてはいけない文を探しても、見つからなくなる）
+   */
   const read = async (...args: Parameters<typeof request>) => {
     const { html, ...res } = await request(...args);
-    return { ...res, text: html.replaceAll(FORM_MARK, ">") };
+    return { ...res, text: html.replaceAll(FORM_MARK, ">").replaceAll(WHOLE_MARK, "") };
   };
   const marked = async <T extends string | Blob>(path: string, form: Record<string, T>) => {
     const mark = /^\/signup(\/|$)/.test(path) && !("member" in form) ? await signUpMark(cookies) : null;
@@ -341,7 +346,7 @@ function browser(
     headers,
     from,
     get: (path: string) => read("GET", path),
-    /** 画面を、フォームの印の付いたまま読む（test/back-forms.test.ts） */
+    /** 画面を、印の付いたまま読む（test/back-forms.test.ts・test/whole.test.ts） */
     marked: async (path: string) => (await request("GET", path)).html,
     post: async (path: string, form: Record<string, string> = {}) =>
       read("POST", path, new URLSearchParams(await marked(path, form))),

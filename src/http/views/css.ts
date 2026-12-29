@@ -1,8 +1,9 @@
 // 画面の見た目。色・角丸・文字の大きさ・余白は、先頭の :root の変数だけで決める（test/css.test.ts が確かめる）。
 // トンマナを当てるまでは白・黒・灰色だけで描き、当てるときは変数を差し替える（LINE・Google のボタンの色は、各社の決まりなので変えない。
 // social-css.ts）。色だけで意味を伝えず、誤りは「！」と太い枠で示す。
-// 時刻・人数・金額は、数と単位のあいだで折らない。短いものは keep（折らない）、長いものは unit（まるごと次の行へ送り、1 行に
-// 入らないときだけ中で折る。リンクの下線は、自分で引き継ぐ）。金額と時刻に word-break:keep-all は使わない（Safari は「8,」「19:」の後ろで折る）
+// 日付・時刻・電話番号・数と単位は、途中で折らない。文の中のものは、画面を出すときに自動で囲む（w-one。whole.ts の keepWhole）。keep（折らない）と
+// unit（まるごと次の行へ送り、1 行に入らないときだけ中で折る。リンクの下線は、自分で引き継ぐ）は、折る所を決めたいときだけ使う。
+// 金額と時刻に word-break:keep-all は使わない（Safari は「8,」「19:」の後ろで折る）
 import { AFTER_CSS } from "./after-css.ts";
 import { ENTRY_CSS } from "./entry-css.ts";
 import { LEDGER_CSS } from "./ledger-css.ts";
@@ -13,6 +14,23 @@ import { SEARCH_CSS } from "./search-css.ts";
 import { SIGN_CSS } from "./sign-css.ts";
 import { SOCIAL_CSS, SOCIAL_VARIABLES } from "./social-css.ts";
 import { STATS_CSS } from "./stats-css.ts";
+
+/**
+ * スケジュール表と台帳の、マス・コートの名前・週の期間は狭いので、囲んだもの（w-one）の中でも折る（折らないと、右が切れて読めない）。1 行に入るものは、
+ * まるごと次の行へ送る（inline-block。PC のマスは、もともと 1 行だけ）。inline-block は読み上げの名前に空白を足すので、リンクと見出しの名前は
+ * schedule.ts が aria-label に書き、読み上げだけの文（unseen）には使わない
+ */
+const NARROW = `:is(.week,.line,.court-names,.court-name) w-one{white-space:inherit}
+:is(.court-names,.court-name) w-one{display:inline-block}
+@media (max-width:640px){.line w-one:not(.unseen *){display:inline-block}}`;
+/**
+ * 画面を拡大したときと、文字を大きくしたときは、横にはみ出さないように、囲んだもの（w-one）の中でも折る（keep の中は折らないまま）。1 行に 16 文字も
+ * 入らない幅で見分ける。文字だけを大きくしたときは、main の幅で見る。古いブラウザ（2025 年 3 月より前の Safari など）は、main の幅を見ると、
+ * はみ出した所を横に送れなくなるので、見ない（送れるようになった後の版だけが、text-autospace を知っている）
+ */
+const LARGE_TEXT = `@media (max-width:16em){w-one{white-space:inherit}}
+@supports (text-autospace:normal){main{container-type:inline-size}}
+@container (max-width:16em){w-one{white-space:inherit}}`;
 
 export const CSS = `:root{
 --ink:#111;--sub:#555;--edge:#767676;--line:#c4c4c4;--fill:#e2e2e2;--ground:#f4f4f4;--paper:#fff;--shade:rgb(0 0 0/.3);
@@ -146,8 +164,10 @@ p.alert.error::before,.field-error::before,.error-summary-title::before{content:
 dl{margin:0}dt{font-size:var(--t2);color:var(--sub)}dd{margin:0 0 var(--s3)}
 dd,.alert,p{overflow-wrap:anywhere}
 .lines{white-space:pre-line}
-.keep{white-space:nowrap}
+.keep,w-one{white-space:nowrap}
 .unit{display:inline-block;text-decoration:inherit}
+${NARROW}
+${LARGE_TEXT}
 .rates{width:100%;border-collapse:collapse;font-size:var(--t2);overflow-wrap:anywhere}
 .rates th,.rates td{padding:var(--s2);border:1px solid var(--line);text-align:left}
 .rates tbody th[scope=row]{font-weight:400}
