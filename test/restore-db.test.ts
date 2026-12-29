@@ -8,10 +8,10 @@ import { DatabaseSync } from "node:sqlite";
 import { type TestContext, test } from "node:test";
 import { mergedBy } from "../src/domain/customer-merge.ts";
 import type { Actor } from "../src/domain/audit.ts";
+import { memberLine, staffLine } from "../src/domain/retention.ts";
 import { customerStore } from "../src/infra/db/customers.ts";
 import { adminStore } from "../src/infra/db/admins.ts";
-import { memberLine } from "../src/domain/retention.ts";
-import { forgetIds } from "../src/infra/db/retention.ts";
+import { eraseStaff, forgetIds } from "../src/infra/db/retention.ts";
 import { tenantStore } from "../src/infra/db/tenants.ts";
 import { eraseUnused, noticeUnused } from "../src/infra/db/unused-members.ts";
 import { d1Of } from "./d1.ts";
@@ -966,6 +966,43 @@ test("1 年使われずに自動で消えた会員は、戻した後に、もう
   assert.equal(await eraseUnused(binding, later, text), 0);
   assert.equal(await noticeUnused(binding, later, text), 1);
   assert.deepEqual(r.rows(`SELECT "id" FROM "user"`), ["続ける会員"]);
+});
+
+test("期限で消えたスタッフ・招待・管理者は、戻しても入れず、次の夜の処理でまた消える", async (t) => {
+  const line = staffLine(new Date());
+  const old = new Date(line.until.getTime() - 1).toISOString();
+  const left = `SELECT 's ' || "id" FROM "staffUser" UNION ALL SELECT 'i ' || "id" FROM "tenantInvitation"
+    UNION ALL SELECT 'a ' || "id" FROM "adminUser" ORDER BY 1`;
+  const kept = ["a root", "s s1"];
+  const key = { publicKey: "k", credentialID: "k", counter: 0, deviceType: "", backedUp: 1 };
+  const r = await restored(
+    t,
+    (f) => {
+      f.staff("代表者", "s1", "owner");
+      const user = { name: "", emailVerified: 1, createdAt: old, updatedAt: "" };
+      f.insert("staffUser", { id: "外れた人", email: "left@example.jp", lastLoginAt: old, ...user });
+      f.insert("staffPasskey", { id: "外れた人の鍵", userId: "外れた人", ...key });
+      const invitation = { organizationId: "t1", email: "left@example.jp", createdAt: "" };
+      f.insert("tenantInvitation", { id: "期限切れ", status: "pending", expiresAt: old, ...invitation });
+      const admin = { ...user, joinedBefore: 0 };
+      f.insert("adminUser", { id: "root", email: "root@example.jp", ...admin });
+      f.insert("adminPasskey", { id: "root の鍵", userId: "root", ...key });
+      f.insert("adminUser", { id: "停止した人", email: "a@example.jp", disabledAt: old, ...admin });
+      f.insert("adminUser", { id: "参加しなかった人", email: "b@example.jp", inviteExpiresAt: old, ...admin });
+    },
+    async (f) => {
+      await eraseStaff(f.binding, "on", line, () => {});
+      assert.deepEqual(f.db.prepare(left).all().flatMap(Object.values), kept);
+    },
+  );
+  assert.equal(r.rows(left).length, 6);
+  r.steps(...FIRST, "5-erase", "4-sync");
+  assert.deepEqual(r.rows(LEFT), []);
+  assert.deepEqual(r.rows(`SELECT "id" FROM "staffPasskey"`), []);
+  assert.deepEqual(r.rows(`SELECT "id" FROM "adminUser" WHERE "disabledAt" IS NULL`), ["root"]);
+  assert.deepEqual(r.rows(`SELECT "id" FROM "tenantInvitation" WHERE "status" = 'pending'`), []);
+  await eraseStaff(d1Of(r.db).binding, "on", line, () => {});
+  assert.deepEqual(r.rows(left), kept);
 });
 
 test("手順の文書が、SQL のファイルを、番号の順に、すべて使う", () => {

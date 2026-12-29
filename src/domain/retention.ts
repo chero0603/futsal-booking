@@ -1,4 +1,5 @@
-// 使われていない人の情報を、いつ、どれだけ消すか（決まりは docs/data-retention.md「1 年使っていない会員」「会員でないお客さん」）
+// 使われていない人の情報を、いつ、どれだけ消すか（決まりは docs/data-retention.md「1 年使っていない会員」「会員でないお客さん」
+// 「スタッフとサービス管理者」）
 import { addDays, dateOf, monthsBefore, timeOf } from "./jst.ts";
 
 /** 会員でないお客さんの情報を、最後の利用から残す月数 */
@@ -70,3 +71,14 @@ export function memberLine(now: Date) {
 
 /** 停止した日が、today に 1 年たっている境目。この日までに停止した会員は、運営が、消すかどうかを決める */
 export const suspendedLine = (today: string) => monthsBefore(today, SUSPENDED_MONTHS);
+
+/** 外れたスタッフ・使えない招待・停止した管理者の情報を残す月数。操作の記録に名前を出す間（AUDIT_LOG_DAYS）より、短くしない */
+const STAFF_MONTHS = 12;
+/** 夜の処理の時刻 now と、消すスタッフ・招待・管理者の境目（1 年前の日の、日本時間の 0 時） */
+export type StaffLine = { until: Date; now: Date };
+export const staffLine = (now: Date): StaffLine => ({ until: timeOf(monthsBefore(dateOf(now), STAFF_MONTHS), 0), now });
+/**
+ * 招待・スタッフ・管理者のそれぞれを、1 晩に消す数の上限。スタッフを 1 人消すたびに、その人が送った招待を探して、すべての招待を読むので、D1 の
+ * 無料プランの上限（1 日に読む 500 万行）に近づかないように、お客さんより少なくする
+ */
+export const STAFF_ERASED = 50;

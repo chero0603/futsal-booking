@@ -1,8 +1,9 @@
-// 使われていないお客さんの情報を消し、もういない人の番号を、操作の記録から消す（毎日の処理。決まりは docs/data-retention.md）
+// 使われていないお客さんと、外れたスタッフ・停止した管理者の情報を消し、もういない人の番号を、操作の記録から消す（毎日の処理。決まりは docs/data-retention.md）
 import { z } from "zod";
 import { FORGET_LIMIT } from "../../domain/audit.ts";
 import type { Emit } from "../../domain/log.ts";
-import { ERASED, type EraseLine, eraseSteps } from "../../domain/retention.ts";
+import { ERASED, type EraseLine, eraseSteps, STAFF_ERASED, type StaffLine } from "../../domain/retention.ts";
+import { REGISTERED } from "./admins.ts";
 import { OWNER } from "./customer-merge.ts";
 import { all, count } from "./rows.ts";
 
@@ -78,6 +79,67 @@ export async function eraseCustomers(db: D1Database, mode: "count" | "on", { unt
     }
   }
   if (people) emit({ event: "customer.erased", people });
+  if (failures.length) throw failures[0];
+}
+
+/**
+ * 1 年で消す、使えない招待・外れたスタッフ・停止した管理者。at は、期限を数え始める日時、due は、消す条件（SQL の式。?1 は境目、?2 は、
+ * いまの時刻）
+ * - 招待: どの状態のものも、期限から数える
+ * - スタッフ: 最後のログイン（無ければ、作った日）から数える。所属している人（止まっている人と、停止した施設の人も）・期限内の招待がある人
+ *   （停止した施設のものも）・その人が行ったか、その人に行った操作の記録が残っている人（名前で出すため）は、消さない
+ * - 管理者: 停止した人は停止から、参加しなかった人とパスキーを登録し直さなかった人は、招待の期限から数える。使える人は、どちらも無いので、
+ *   消えない。使える人が 1 人もいなければ、だれも消さない
+ */
+const LEAVING = [
+  { kind: "invitation", table: "tenantInvitation", at: `"expiresAt"`, due: `"expiresAt" < ?1` },
+  {
+    kind: "staff",
+    table: "staffUser",
+    at: `coalesce("lastLoginAt", "createdAt")`,
+    due: `coalesce("lastLoginAt", "createdAt") < ?1
+      AND NOT EXISTS (SELECT 1 FROM "tenantMember" m WHERE m."userId" = "staffUser"."id")
+      AND NOT EXISTS (SELECT 1 FROM "tenantInvitation" i
+        WHERE i."email" = "staffUser"."email" AND i."status" = 'pending' AND i."expiresAt" > ?2)
+      AND NOT EXISTS (SELECT 1 FROM "auditLog" l WHERE l."actorId" = "staffUser"."id" AND l."actorType" = 'staff')
+      AND NOT EXISTS (SELECT 1 FROM "auditLog" l WHERE l."targetId" = "staffUser"."id" AND l."targetType" = 'staff')`,
+  },
+  {
+    kind: "admin",
+    table: "adminUser",
+    at: `coalesce("disabledAt", "inviteExpiresAt")`,
+    due: `("disabledAt" < ?1 OR "disabledAt" IS NULL AND "inviteExpiresAt" < ?1 AND NOT ${REGISTERED})
+      AND EXISTS (
+        SELECT 1 FROM "adminPasskey" p JOIN "adminUser" u ON u."id" = p."userId" WHERE u."disabledAt" IS NULL)`,
+  },
+] as const;
+
+/**
+ * 期限を過ぎた招待・スタッフ・管理者の情報を、古い順に、種類ごとに 1 晩の上限（STAFF_ERASED）まで消す。スタッフと管理者のパスキーとログインは、
+ * 行と一緒に消える（外部キー）。mode が count なら、数えるだけ。診断ログに残すのは数だけ（無ければ、何も残さない）。選ぶのと消すのは 1 つの
+ * 文なので、その間に参加した人やログインした人は消えない。1 つの種類が失敗しても、ほかの種類は消してから、はじめの失敗を投げる
+ */
+export async function eraseStaff(db: D1Database, mode: "count" | "on", { until, now }: StaffLine, emit: Emit) {
+  const failures: unknown[] = [];
+  for (const { kind, table, at, due } of LEAVING) {
+    // D1 は、文に無い引数を渡すと断る
+    const line = (kind === "staff" ? [until, now] : [until]).map((time) => time.toISOString());
+    try {
+      if (mode === "count") {
+        const people = await count(db.prepare(`SELECT count(*) AS "n" FROM "${table}" WHERE ${due}`).bind(...line));
+        if (people) emit({ event: `${kind}.erase_counted`, people });
+      } else {
+        const oldest = `SELECT "id" FROM "${table}" WHERE ${due} ORDER BY ${at}, "id" LIMIT ${STAFF_ERASED}`;
+        const { results } = await db
+          .prepare(`DELETE FROM "${table}" WHERE "id" IN (${oldest}) RETURNING 1`)
+          .bind(...line)
+          .run();
+        if (results.length) emit({ event: `${kind}.erased`, people: results.length });
+      }
+    } catch (error) {
+      failures.push(error);
+    }
+  }
   if (failures.length) throw failures[0];
 }
 

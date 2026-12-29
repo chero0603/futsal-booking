@@ -48,7 +48,7 @@ export type AppConfig = {
   mail: MailSettings;
   /** スマホの通知の送り方。expo は Expo に頼み、console は送らずにログに出すだけ（MailSettings の console と同じときだけ） */
   push: "off" | "expo" | "console";
-  /** 使われていない、会員でないお客さんと会員の情報の自動の削除（docs/data-retention.md）。count は、消さずに、人数をログに出すだけ */
+  /** 使われていない、会員でないお客さんと会員や、外れたスタッフなどの情報の自動の削除（docs/data-retention.md）。count は、消さずに、人数をログに出すだけ */
   autoErase: "off" | "count" | "on";
   /** Turnstile のサイトキー（秘密鍵もあるときだけ。無ければ Turnstile を使わない） */
   turnstileSiteKey: string | undefined;

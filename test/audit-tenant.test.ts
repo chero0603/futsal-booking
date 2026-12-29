@@ -216,6 +216,37 @@ test("スタッフと招待は、だれのことかが分かるように出す�
   ]);
 });
 
+test("外れたスタッフの名前は、自動の削除を動かしていても、記録が残る 1 年の間は出る。記録が消えると、その人の情報も消える", async (t) => {
+  const { app, tab } = await opened(t, "owner");
+  app.bindings.config.autoErase = "on";
+  t.mock.method(console, "log", () => {});
+  addStaff(app, "s2", "ken@example.jp", "t1", "member");
+  named(app, "s2", "鈴木 健");
+  // 1 年より前から使っていない人を、今日解除する。前の日の操作の記録もある
+  app.db.exec(`UPDATE "staffUser" SET "lastLoginAt" = '2025-01-01T00:00:00.000Z' WHERE "id" = 's2'`);
+  addLog(app, 24 * 60, { actorId: "s2" });
+  assert.match((await tab.post(`${STAFFING}/members/s2-t1/remove`)).location ?? "", /done=removed/);
+  /** days 日たった夜の処理の後の、記録に出る人と、残っているスタッフ */
+  const after = async (days: number) => {
+    t.mock.timers.tick(days * 24 * 60 * MINUTE);
+    await runCron(app, DAILY, Date.now());
+    const lines = await texts(await staffTab(app, OWNER));
+    return [lines.map((text) => text.split(" / ").slice(1, 4).join(" / ")), rows(app, "staffUser", "id").flat()];
+  };
+  const removed = "（名前の分からないスタッフ） / スタッフを解除 / 鈴木 健";
+  const did = "鈴木 健 / 予約を入れる / 予約";
+  assert.deepEqual(await after(1), [
+    [removed, did],
+    ["s1", "s2"],
+  ]);
+  assert.deepEqual(await after(363), [
+    [removed, did],
+    ["s1", "s2"],
+  ]);
+  assert.deepEqual(await after(1), [[removed], ["s1", "s2"]]);
+  assert.deepEqual(await after(1), [[], ["s1"]]);
+});
+
 test("招待したアドレスの人が、ほかの施設のスタッフでも、この施設に参加するまで、名前もアカウントがあることも分からない", async (t) => {
   const { app, tab } = await opened(t, "owner");
   addTenant(app, "t2", "やま");

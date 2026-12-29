@@ -14,7 +14,7 @@ const adminRow = z.object({
   disabledAt: nullableDate,
 });
 /** パスキーを登録済みか（SQL の式） */
-const REGISTERED = 'EXISTS (SELECT 1 FROM "adminPasskey" WHERE "userId" = "adminUser"."id")';
+export const REGISTERED = 'EXISTS (SELECT 1 FROM "adminPasskey" WHERE "userId" = "adminUser"."id")';
 const ADMIN_COLUMNS = `"id", "email", ${REGISTERED} AS "registered", "inviteExpiresAt", "disabledAt"`;
 const registerBy = (now: Date) => new Date(now.getTime() + ADMIN_INVITE_DAYS * 864e5).toISOString();
 

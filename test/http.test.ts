@@ -795,6 +795,52 @@ test("入口: お客さんの情報を消せなくても、ほかの掃除と営
   assert.deepEqual(left(), ["新しい人"]);
 });
 
+test("入口: 毎日の処理は、続けて、外れたスタッフ・使えない招待・停止した管理者の情報を、設定が on なら消し、count なら数える。お客さんの分が失敗しても行う", async (t) => {
+  const { app, logged } = withOldCustomers(t, "off");
+  app.db.exec(`INSERT INTO "staffUser" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt", "lastLoginAt") VALUES
+      ('外れた人', '人', '人@t1.example', 1, '', '', '2026-01-05T14:59:59.999Z'),
+      ('明日の人', '人', '明日の人@t1.example', 1, '', '', '2026-01-05T15:00:00.000Z');
+    INSERT INTO "tenantInvitation" ("id", "organizationId", "email", "status", "expiresAt", "createdAt")
+      VALUES ('i', 't1', '人@t1.example', 'accepted', '2026-01-01T00:00:00.000Z', '');
+    INSERT INTO "adminUser" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt", "joinedBefore", "disabledAt") VALUES
+      ('使う人', '', '使う人@t1.example', 1, '', '', 0, NULL), ('止めた人', '', '人@t1.example', 1, '', '', 0, '2026-01-01T00:00:00.000Z');
+    INSERT INTO "adminPasskey" ("id", "publicKey", "userId", "credentialID", "counter", "deviceType", "backedUp")
+      VALUES ('k', 'k', '使う人', 'c', 0, '', 1);
+    CREATE TRIGGER "broken" BEFORE DELETE ON "customer" BEGIN SELECT RAISE(ABORT, '古い人'); END`);
+  const left = () =>
+    ["staffUser", "tenantInvitation", "adminUser"].map((table) =>
+      app.db
+        .prepare(`SELECT "id" FROM "${table}" ORDER BY "id"`)
+        .all()
+        .map((row) => row["id"]),
+    );
+  const before = left();
+  await runCron(app, DAILY, NIGHT);
+  assert.deepEqual([left(), logged()], [before, []]);
+  app.bindings.config.autoErase = "count";
+  await runCron(app, DAILY, NIGHT);
+  const counted = ["customer", "invitation", "staff", "admin"].map((kind) => ["INFO", `${kind}.erase_counted`, 1]);
+  assert.deepEqual([left(), logged()], [before, counted]);
+  app.bindings.config.autoErase = "on";
+  await runCron(patient(app), DAILY, NIGHT);
+  assert.deepEqual(left(), [["明日の人"], [], ["使う人"]]);
+  const erased = ["invitation", "staff", "admin"].map((kind) => ["INFO", `${kind}.erased`, 1]);
+  assert.deepEqual(logged(), [["ERROR", "customer.erase_failed", undefined], ...counted, ...erased]);
+});
+
+test("入口: スタッフの情報を消せなければ、失敗を ERROR で残す。お客さんの情報は消えている", async (t) => {
+  const { app, logged, left } = withOldCustomers(t, "on");
+  app.hook.before = (sql) => {
+    if (sql.includes('DELETE FROM "staffUser"')) throw new Error("人");
+  };
+  await assert.rejects(runCron(app, DAILY, NIGHT), /^Error: staff\.erase_failed$/);
+  assert.deepEqual(left(), ["明日の人", "新しい人"]);
+  assert.deepEqual(logged(), [
+    ["ERROR", "staff.erase_failed", undefined],
+    ["INFO", "customer.erased", 1],
+  ]);
+});
+
 test("入口: お客さんの情報を消し始めるのは、ほかの夜の処理が終わってから。ほかが失敗しても消す", async (t) => {
   const { app, logged, left } = withOldCustomers(t, "on");
   const ran: string[] = [];

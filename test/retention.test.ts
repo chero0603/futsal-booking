@@ -11,6 +11,8 @@ import {
   LEAVING,
   memberLine,
   noticeLine,
+  STAFF_ERASED,
+  staffLine,
   suspendedLine,
 } from "../src/domain/retention.ts";
 import { decision as test } from "./decision.ts";
@@ -30,6 +32,15 @@ test("境目は、日が進んで戻ることがなく、いつも 181〜184 日
     const days = daysBetween(until, timeOf(today, 0));
     assert.ok(days >= 181 && days <= 184, `${today} は ${days} 日前`);
     assert.ok(days < AUDIT_LOG_DAYS);
+  }
+});
+
+test("スタッフ・招待・管理者の境目は、1 年前の日の、日本時間の 0 時。操作の記録が残る日数より、短くならない", () => {
+  const now = new Date("2027-12-22T18:23:00.000Z");
+  assert.deepEqual(staffLine(now), { until: new Date("2026-12-22T15:00:00.000Z"), now });
+  for (let today = "2026-12-01"; today < "2029-03-01"; today = addDays(today, 1)) {
+    const days = daysBetween(staffLine(timeOf(today, 3)).until, timeOf(today, 0));
+    assert.ok(days >= AUDIT_LOG_DAYS && days <= 366, `${today} は ${days} 日前`);
   }
 });
 
@@ -57,6 +68,7 @@ test("お客さんと施設に知らせる文と、1 晩の上限は、決まり
     "会員でないお客さんの情報は、最後の利用か登録から 6 か月で、自動で消えます。予約の記録は、だれのものか分からない形で残ります。",
   );
   assert.deepEqual(ERASED, { people: 200, rows: 8000 });
+  assert.equal(STAFF_ERASED, 50);
 });
 
 test("会員の境目: 335 日前の日の 0 時より前を最後に使っていない人に予告し、30 日前の日の 0 時より前に予告した人を消す。メールは朝 10 時から 24 時間", () => {
