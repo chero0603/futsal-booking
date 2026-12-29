@@ -7,6 +7,7 @@ import {
   isReadyToRefresh,
   keepFresh,
   loaded,
+  newTab,
   resumed,
   sent,
   shouldRefresh,
@@ -18,21 +19,6 @@ const closers: (() => void)[] = [];
 afterEach(() => {
   for (const close of closers.splice(0)) close();
   mock.timers.reset();
-});
-const newTab = () => ({
-  startedAt: 0,
-  changedAt: 0,
-  leftAt: 0,
-  isEditing: false,
-  hasDraft: false,
-  isWaiting: false,
-  going: null,
-  uses: 0,
-  who: [],
-  isLoggingIn: false,
-  sentBy: [],
-  owner: [],
-  coveredAt: 0,
 });
 /** 開いてあるタブ。画面は時刻 0 に求めた */
 function openTab() {
