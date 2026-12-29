@@ -454,6 +454,20 @@ test("利用停止中の会員と、アドレスを確かめていない会員�
   assert.deepEqual(f.ids(), ["a", "b"]);
 });
 
+test("予告の後に、運営がメールアドレスを書き換えた会員は、消さずに、新しいアドレスへの予告からやり直す", async () => {
+  const f = unused();
+  f.member("a");
+  await f.sweep();
+  assert.deepEqual(f.take(), noticeTo("a"));
+  assert.equal(await f.members.changeEmail("a", "new@example.jp", A1, "理由", [], night("2027-12-20")), true);
+  await f.sweep("2028-01-01");
+  assert.deepEqual([f.ids(), f.take()], [["a"], [`new@example.jp ${NOTICE}`]]);
+  await f.sweep("2028-01-31");
+  assert.deepEqual(f.ids(), ["a"]);
+  await f.sweep("2028-02-01");
+  assert.deepEqual([f.ids(), f.mails()], [[], [`new@example.jp ${ERASED_MAIL}`]]);
+});
+
 test("消え方は、退会したときと同じ。会員の記録と、どの施設のお客さんの行も消え、予約とふさがりは、だれのものか分からない形で残る", async () => {
   const f = unused();
   for (const id of ["a", "b"]) f.member(id);
