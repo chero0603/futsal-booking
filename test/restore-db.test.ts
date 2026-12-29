@@ -84,11 +84,16 @@ async function restored(t: TestContext, before: (f: Lab) => unknown, later: (f: 
   const steps = (...names: Step[]) => {
     for (const name of names) run(db, name);
   };
+  // 戻すのをやめたときも、控えた表を片付けられる
+  run(f.db, "6-clean");
+  assert.deepEqual(f.db.prepare(MADE).all(), []);
   return { db, kept, rows, steps, seed: seeder(db) };
 }
 /** 退会のときと同じに、これからの予約と申し込みを取り消す */
 const CANCEL = `UPDATE "booking" SET "status" = 'canceled' WHERE "courtId" = 'B';
   UPDATE "eventEntry" SET "status" = 'canceled' WHERE "customerId" = '結ばない行'`;
+/** 手順が作った表と一覧 */
+const MADE = `SELECT "name" FROM sqlite_master WHERE "name" IN ('kept', 'gone', 'goneList', 'leftOver')`;
 const PEOPLE = `SELECT "id" FROM "customer" WHERE "name" <> '' ORDER BY "id"`;
 const LEFT = `SELECT * FROM "leftOver" ORDER BY 1, 2`;
 
@@ -166,10 +171,7 @@ test("その後に消した人だけが、もう一度消える。残ってい�
     `${mergedId} arrived`,
   ]);
   r.steps("6-clean");
-  assert.deepEqual(
-    r.rows(`SELECT "name" FROM sqlite_master WHERE "name" IN ('kept', 'gone', 'goneList', 'leftOver')`),
-    [],
-  );
+  assert.deepEqual(r.rows(MADE), []);
 });
 
 test("まちがって消した人を戻すときは、一覧から外せば、消えない", async (t) => {

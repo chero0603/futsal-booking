@@ -278,7 +278,7 @@ npx wrangler d1 execute futsal-booking --remote --file=scripts/restore/1-keep.sq
 npx wrangler d1 export futsal-booking --remote --table=kept --output="$HOME/kept.sql"
 ```
 
-3. **戻す**: 時刻は、戻したい時点です。出力に出る、戻す前の印（bookmark）を控えます。まちがえたら、その印に戻せます。戻した時点より後にデプロイしていたら、`npm run deploy` で、マイグレーションを当て直します
+3. **戻す**: 時刻は、戻したい時点です。出力に出る、戻す前の印（bookmark）を控えます。まちがえたら、その印に戻して、6 を行います。戻した時点より後にデプロイしていたら、`npm run deploy` で、マイグレーションを当て直します
 
 ```bash
 npx wrangler d1 time-travel restore futsal-booking --timestamp=2027-01-01T03:00:00+09:00
