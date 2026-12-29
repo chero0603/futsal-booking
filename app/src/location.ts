@@ -1,5 +1,5 @@
 // 現在地を、スマホの「おおよその位置情報」の許可だけで調べる（Android だけ。iPhone は、画面のブラウザが調べる）
-import { takePlace } from "./place.ts";
+import { MAX_AGE_MS, takePlace } from "./place.ts";
 
 /** iPhone のアプリには入れていない（package.json の autolinking）ので、使うときに読む */
 const load = () => import("expo-location/next");
@@ -14,8 +14,8 @@ export const findPlace = () =>
     },
     find: async () => {
       const { Location } = await load();
-      // 1 分前までに調べた位置があれば、それを使う。8 秒で新しい位置が取れなければ、最後に分かった位置が、いつのものでも返る
-      const found = await Location.getPosition({ maxCachedAge: 60, timeout: 8 });
+      // どちらも秒。timeout までに新しい位置が取れなければ、最後に分かった位置が、いつのものでも返る
+      const found = await Location.getPosition({ maxCachedAge: MAX_AGE_MS / 1000, timeout: 8 });
       return found && { ...found.coordinates, at: found.timestamp };
     },
   });
