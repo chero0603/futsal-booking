@@ -88,6 +88,46 @@ test("ブラウザと、登録なしのお客さんには、通知のことが�
     for (const ua of APPS) assert.doesNotMatch((await inApp(guest, ua).get(path)).text, /通知/, path);
 });
 
+/** 画面がアプリに渡す、このスマホで受け取る設定か（on か off。分からなければ null） */
+const pushMark = ({ status, text }: Res) =>
+  status === 200
+    ? (/<body[^>]* data-push="([^"]*)"/.exec(text)?.[1] ?? null)
+    : assert.fail(`画面が出ない（${status}）`);
+
+test("アプリの画面は、このスマホで受け取る設定かを、アプリに渡す。設定を見せる画面で分かり、ほかの画面では、分からないとして何も渡さない", async (t) => {
+  const { app, tab, screens } = await finished(t);
+  inApp(tab);
+  const marks = async () => Promise.all([...screens, "/mypage"].map(async (path) => pushMark(await tab.get(path))));
+  assert.deepEqual(await marks(), ["off", "off", "off", "off"]);
+  await tab.post("/push", { token: TOKEN });
+  assert.deepEqual(await marks(), ["on", "on", "on", "on"]);
+  // 送らない設定でも、受け取る設定は残る。やめると、何も見せない画面でも、受け取っていないと分かる
+  app.bindings.config.push = "off";
+  assert.deepEqual(await marks(), ["on", "on", "on", "on"]);
+  await tab.post("/push/off");
+  assert.deepEqual(await marks(), ["off", "off", "off", "off"]);
+  for (const path of ["/place", "/reservations"]) assert.equal(pushMark(await tab.get(path)), null, path);
+  tab.headers.set("user-agent", CHROME);
+  assert.deepEqual(await marks(), [null, null, null, null], "ブラウザ");
+});
+
+test("ログアウト・退会の後と、ログインが切れた後は、だれでも開ける画面でもログイン画面でも、受け取っていないと、アプリに分かる", async (t) => {
+  const ends: Record<string, (tab: Tab) => Promise<unknown>> = {
+    ログアウト: (tab) => tab.post("/logout"),
+    退会: async (tab) => tab.post("/account/delete", sentBy((await tab.get("/account/delete")).text)),
+    期限切れ: async (tab) => tab.cookies.delete(LOGIN),
+  };
+  for (const [name, end] of Object.entries(ends))
+    await t.test(name, async (s) => {
+      const { app, tab } = await signedIn(s);
+      await signIn(app, inApp(tab));
+      await tab.post("/push", { token: TOKEN });
+      assert.equal(pushMark(await tab.get("/mypage")), "on");
+      await end(tab);
+      for (const path of ["/login", "/place"]) assert.equal(pushMark(await tab.get(path)), "off", path);
+    });
+});
+
 /** マイページの「このスマホの通知」 */
 const sectionOf = ({ text }: Res) =>
   plain(/<section id="push">(.*?)<\/section>/s.exec(text)?.[1] ?? assert.fail("このスマホの通知が無い"));

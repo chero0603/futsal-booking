@@ -16,11 +16,21 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
-import { addressToRefresh, answerPush, type Message, pushReply, readMessage, TELL_EDITING } from "./bridge.ts";
+import {
+  addressToRefresh,
+  answerPush,
+  askLocation,
+  locationReply,
+  type Message,
+  pushReply,
+  readMessage,
+  TELL_EDITING,
+} from "./bridge.ts";
 import { CheckinScanner } from "./checkin-scanner.tsx";
 import { addToCalendar, share } from "./device.ts";
 import { isInside, shouldGoBack } from "./links.ts";
-import { askPushToken } from "./push.ts";
+import { findPlace } from "./location.ts";
+import { askPushToken, heardPush } from "./push.ts";
 import { Button, Screen } from "./screen.tsx";
 import { appName, isReachable, readServer } from "./server.ts";
 import {
@@ -37,6 +47,8 @@ import {
 } from "./stale.ts";
 
 const SERVER = readServer(process.env.EXPO_PUBLIC_SERVER_URL, __DEV__);
+/** どの画面にも入れるスクリプト。iPhone の現在地は、画面のブラウザが調べる */
+const IN_PAGE = Platform.OS === "android" ? `${TELL_EDITING}\n${askLocation(SERVER)}` : TELL_EDITING;
 
 /** ブラウザか、地図・電話・メールなどのアプリで開く */
 const openOutside = (url: string) =>
@@ -159,9 +171,16 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
     sending.current = null;
     void fresh.arrived(shown, current);
   };
+  const locate = async () => {
+    const answer = await findPlace();
+    view.current?.injectJavaScript(locationReply(SERVER, answer));
+  };
   const receive = ({ nativeEvent }: WebViewMessageEvent) => {
     const message = readMessage(nativeEvent.data, nativeEvent.url, SERVER);
-    if (message?.type === "who") sending.current = fresh.told(message, sending.current);
+    if (message?.type === "who") {
+      sending.current = fresh.told(message, sending.current);
+      void heardPush(message.push, message.startedAt);
+    }
     if (message?.type === "opened") opened(message);
     if (message?.type === "editing") fresh.edited(message.startedAt, message.isEditing);
     if (message?.type === "sent") sending.current = sent(tab.current, message.isLeaving);
@@ -169,6 +188,7 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
     if (message?.type === "calendar") void addToCalendar(message.event);
     if (message?.type === "scan") setIsScanning(true);
     if (message?.type === "push") void push.press();
+    if (message?.type === "locate") void locate();
   };
   const openCheckin = (url: string) => {
     setIsScanning(false);
@@ -205,7 +225,7 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
           return false;
         }}
         onNavigationStateChange={(state) => setCanGoBack(state.canGoBack)}
-        injectedJavaScriptBeforeContentLoaded={TELL_EDITING}
+        injectedJavaScriptBeforeContentLoaded={IN_PAGE}
         onMessage={receive}
         onLoad={() => setIsOffline(false)}
         onLoadEnd={() => loaded(tab.current)}
@@ -236,7 +256,6 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
         startInLoadingState
         renderLoading={loading}
         setSupportMultipleWindows={false}
-        geolocationEnabled
         allowsBackForwardNavigationGestures={!hidden}
         allowsLinkPreview={false}
         overScrollMode="never"

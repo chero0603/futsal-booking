@@ -6,24 +6,34 @@ export type CalendarEvent = { title: string; place: string; note: string; startA
 
 /**
  * opened: 画面が開いた（address は、そのアドレス、url は、開き直すときのアドレス。isLoggingIn と who は、app/src/stale.ts の Shown）。
- * who: 画面のスクリプトが動いた（読み終わる前。app/src/stale.ts の told）。editing: 欄に打っているか（TELL_EDITING）。どの startedAt も、その
+ * who: 画面のスクリプトが動いた（読み終わる前。app/src/stale.ts の told。push は、このスマホで通知を受け取る設定か。分からなければ null）。editing: 欄に打っているか（TELL_EDITING）。どの startedAt も、その
  * 画面をサーバーに求めた時刻で、送った後に転送されたら、転送先を求めた時刻（opened と editing は、どちらが先に届くか分からない）。sent: 予約・
  * 取り消し・ログインなどのフォームを送った（isLeaving は、本人でなくなるもの）。share: スマホの共有の画面を開く。calendar: スマホの
- * カレンダーに入れる。scan: 店頭の QR を読む。push: 通知を受け取れるようにする（返事は pushReply）
+ * カレンダーに入れる。scan: 店頭の QR を読む。push: 通知を受け取れるようにする（返事は pushReply）。locate: 現在地を調べる（askLocation。
+ * 返事は locationReply）
  */
 export type Message =
   | { type: "opened"; address: string; url: string; isLoggingIn: boolean; startedAt: number; who: string[] | null }
-  | { type: "who"; who: string[]; isAnswer: boolean; startedAt: number }
+  | { type: "who"; who: string[]; isAnswer: boolean; startedAt: number; push: boolean | null }
   | { type: "editing"; isEditing: boolean; startedAt: number }
   | { type: "sent"; isLeaving: boolean }
-  | { type: "scan" | "push" }
+  | { type: "scan" | "push" | "locate" }
   | { type: "share"; text: string }
   | { type: "calendar"; event: CalendarEvent };
 
 /** 読む前の値。中身は、まだ分からない */
 type Raw = Partial<
   Record<
-    "type" | "url" | "isEditing" | "startedAt" | "who" | "isAnswer" | "isLeaving" | "text" | keyof CalendarEvent,
+    | "type"
+    | "url"
+    | "isEditing"
+    | "startedAt"
+    | "who"
+    | "isAnswer"
+    | "push"
+    | "isLeaving"
+    | "text"
+    | keyof CalendarEvent,
     unknown
   >
 >;
@@ -38,6 +48,7 @@ export function readMessage(data: string, from: string, server: string): Message
       return { type: raw.type, isLeaving: raw.isLeaving === true };
     case "scan":
     case "push":
+    case "locate":
       return { type: raw.type };
     case "opened":
       if (!isText(raw.url) || !isInside(raw.url, server)) return null;
@@ -52,7 +63,8 @@ export function readMessage(data: string, from: string, server: string): Message
     case "who": {
       const { type, who, startedAt } = raw;
       if (!isText(who) || typeof startedAt !== "number") return null;
-      return { type, who: marksOf(who), isAnswer: raw.isAnswer === true, startedAt };
+      const push = typeof raw.push === "boolean" ? raw.push : null;
+      return { type, who: marksOf(who), isAnswer: raw.isAnswer === true, startedAt, push };
     }
     case "editing": {
       const { type, isEditing, startedAt } = raw;
@@ -178,6 +190,40 @@ export const pushReply = (token: string) => `{
   if (isOpening) addEventListener("pageshow", () => setTimeout(send), { once: true });
   else send();
 } true;`;
+
+/** 緯度と経度 */
+export type Place = { latitude: number; longitude: number };
+
+/**
+ * 画面が現在地を聞いたら、ブラウザの代わりに、アプリに調べてもらう文（Android の画面の中で動かす）。Android の WebView は、「正確な位置情報」の
+ * 許可が無いと、現在地を調べないため。画面のスクリプト（src/client/location.client.js）は、ブラウザに聞くのと同じ形で受け取るので、アプリの
+ * 中かを見分けない。頼むのは、つなぎ先の画面で、人が「いまいる場所」（送るボタン）を押したときだけ。施設の設定のボタンでは、約 1km の
+ * 粗さでは役に立たないので、断る。# のリンクで、同じ画面にもう一度入れても、待っている頼みを忘れない
+ */
+export const askLocation = (
+  server: string,
+) => `if (location.origin === ${JSON.stringify(server)} && !globalThis.giveLocation) {
+  let waiting = null;
+  const refuse = (failed, code) => failed({ code, PERMISSION_DENIED: 1 });
+  navigator.geolocation.getCurrentPosition = (done, failed) => {
+    const { event } = globalThis;
+    const isPressed = event?.type === "click" && event.isTrusted;
+    if (!isPressed || !event.target.closest("[data-locate][data-send] button")) return refuse(failed, 1);
+    waiting = { done, failed };
+    ReactNativeWebView.postMessage(JSON.stringify({ type: "locate" }));
+  };
+  globalThis.giveLocation = (answer) => {
+    const asked = waiting;
+    waiting = null;
+    if (!asked) return;
+    if (typeof answer === "object") asked.done({ coords: answer });
+    else refuse(asked.failed, answer === "denied" ? 1 : 2);
+  };
+} true;`;
+
+/** 画面に、調べた現在地か、分からないわけを渡す文（画面の中で動かす）。待つ間に、ほかのサイトの画面に移っていたら、渡さない */
+export const locationReply = (server: string, answer: Place | "denied" | "unknown") =>
+  `if (location.origin === ${JSON.stringify(server)}) globalThis.giveLocation?.(${JSON.stringify(answer)}); true;`;
 
 /** 使っている人の印。空白で区切ってある */
 const marksOf = (who: string) => who.split(" ").filter(Boolean);

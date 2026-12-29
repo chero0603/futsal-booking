@@ -225,9 +225,8 @@ test("ストア用のアプリを開ける URL の形は、このアプリのも
     android: ["futsalbooking", "https"],
   });
   assert.deepEqual(permissionsOf(built), [
-    // 近くの施設をさがす
+    // 近くの施設をさがす（おおよその位置だけ。正確な位置と、アプリを閉じている間の位置は求めない）
     "ACCESS_COARSE_LOCATION",
-    "ACCESS_FINE_LOCATION",
     // サーバーとの通信と、通知の受け取り（つながっているかを見る）
     "ACCESS_NETWORK_STATE",
     // 店頭の QR を読む、アイコンにする写真を撮る
@@ -242,6 +241,18 @@ test("ストア用のアプリを開ける URL の形は、このアプリのも
     // Android の部品が、アプリの中だけの知らせを、ほかのアプリから守る（このアプリだけの許可）
     "jp.example.mihon.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
   ]);
+});
+
+test("現在地を調べる部品（expo-location）は、Android のアプリだけに入る。iPhone では、画面のブラウザが調べるので、使わない部品のために、Apple に許可の文を求められないようにする", (t) => {
+  const root = copyApp(t, {});
+  const isLinked = (platform: string) => {
+    const link = "node_modules/expo-modules-autolinking/bin/expo-modules-autolinking.js";
+    const { status, stdout, stderr } = run(root, [link, "resolve", "--platform", platform, "--json"]);
+    assert.equal(status, 0, stderr);
+    assert.match(stdout, /"packageName":"expo-camera"/);
+    return stdout.includes('"packageName":"expo-location"');
+  };
+  assert.deepEqual(["android", "apple"].map(isLinked), [true, false]);
 });
 
 test("Maven から取る部品の許可を書き写した一覧（MAVEN）は、今の部品の版のもの", () => {

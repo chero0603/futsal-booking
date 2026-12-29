@@ -77,6 +77,9 @@ const BADGE = [
   "me.everything.badger.permission.BADGE_COUNT_WRITE",
 ];
 
+/** iPhone が、位置情報の許可を求めるときに出す文 */
+const LOCATION = "現在地の近くの施設をさがすために使います。";
+
 const configOf = ({ name, id, look }: Identity, isStore: boolean): ExpoConfig => ({
   name,
   slug: "futsal-booking",
@@ -91,7 +94,7 @@ const configOf = ({ name, id, look }: Identity, isStore: boolean): ExpoConfig =>
     infoPlist: {
       // 共有の画面や、予定を足す画面など、iPhone が出す画面の言葉
       CFBundleDevelopmentRegion: "ja",
-      NSLocationWhenInUseUsageDescription: "現在地の近くの施設をさがすために使います。",
+      NSLocationWhenInUseUsageDescription: LOCATION,
       // 開発用のパソコンには、暗号化しない http で、同じ Wi-Fi の中でつなぐ
       ...(isStore
         ? { NSAppTransportSecurity: { NSAllowsArbitraryLoads: false } }
@@ -102,10 +105,12 @@ const configOf = ({ name, id, look }: Identity, isStore: boolean): ExpoConfig =>
     package: id,
     // ログインの Cookie を、スマホのバックアップに入れない
     allowBackup: false,
-    // 現在地から施設をさがす画面で使う
-    permissions: ["ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION"],
+    // 現在地から施設をさがす画面で使う。おおよその位置（約 1km に丸めて使う）で足りる
+    permissions: ["ACCESS_COARSE_LOCATION"],
     // 使わないのに、部品や Expo のひな形が足すもの
     blockedPermissions: [
+      // expo-location が足す、正確な位置
+      "android.permission.ACCESS_FINE_LOCATION",
       // 予定を足す画面を開くだけなら、要らない
       "android.permission.READ_CALENDAR",
       "android.permission.WRITE_CALENDAR",
@@ -131,6 +136,17 @@ const configOf = ({ name, id, look }: Identity, isStore: boolean): ExpoConfig =>
     ["expo-splash-screen", look ? { image: look.logo, imageWidth: 135, backgroundColor: look.color } : {}],
     // 予定を足す画面を開くだけなら、許可は要らないので、文を入れない（書かないと、英語の文が入る）。Apple に文を求められたら足す（docs/app.md）
     ["expo-calendar", { calendarPermission: false, remindersPermission: false }],
+    // Android だけで使う（src/location.ts。iPhone には入れない。package.json の autolinking）。書かないと、使わない許可の英語の文が、iPhone に入る
+    [
+      "expo-location",
+      {
+        locationAlwaysAndWhenInUsePermission: false,
+        locationAlwaysPermission: false,
+        locationWhenInUsePermission: LOCATION,
+        locationFullAccuracyPermission: false,
+        motionUsagePermission: false,
+      },
+    ],
     [
       "expo-camera",
       {
