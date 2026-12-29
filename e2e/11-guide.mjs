@@ -152,7 +152,9 @@ await step("ログインと回復案内から公開案内へ移り、認証停�
       assert.equal(await page.locator("aside").count(), 1);
       assert.equal(await page.locator("h1").innerText(), title);
       assert.equal(await page.title(), `${title} | ${sample.name}`);
-      if (path !== "status") assert.equal(await page.locator("main p").innerText(), sample[path]);
+      // 見出しと段落に分かれても、題名の後に、原稿の文字がすべて出る
+      const letters = (await page.locator("main").innerText()).replace(/\s/g, "");
+      if (path !== "status") assert.equal(letters, (title + sample[path]).replace(/\s/g, ""));
       for (const path of ["faq", "status"]) assert.equal(await page.locator(`nav a[href="/${path}"]`).count(), 1);
       assert.equal(await page.locator("script,form,iframe").count(), 0);
     }
