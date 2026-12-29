@@ -2,4 +2,5 @@
 drop view if exists "leftOver";
 drop view if exists "goneList";
 drop table if exists "gone";
+drop table if exists "cutOnce";
 drop table if exists "kept";
