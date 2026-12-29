@@ -7,6 +7,7 @@ import { beforeBatch } from "./d1.ts";
 import { create, enter, EVENTS, list } from "./events.ts";
 import { keeps, MINUTE, OWNER, operations, rows, screen, staffTab, type Tab } from "./flows.ts";
 import {
+  allCourtsIn,
   asked,
   COMMON,
   confirmedEvents,
@@ -257,9 +258,6 @@ test("「すべてのコート」で確かめた後に、コートを隠すか�
   const { app, tab } = await manager(t);
   sixCourts(app);
   const hide = (hidden: number) => app.db.exec(`UPDATE "court" SET "hidden" = ${hidden} WHERE "id" = 'F'`);
-  /** 選ぶ欄の「すべてのコート」の値 */
-  const allIn = (html: string) =>
-    /<option value="([^"]*)"[^>]*>すべてのコート</.exec(html)?.[1] ?? assert.fail("「すべてのコート」が無い");
   const surfaces = ["A", "B", "C", "D", "E", "F"];
   const months = [
     { month: 1, before: 0, after: 1, shown: 6, left: 5 },
@@ -269,7 +267,7 @@ test("「すべてのコート」で確かめた後に、コートを隠すか�
     hide(before);
     const table = eventTable({ court: "全面", date: `2027/${month}/5` }, { date: `2027/${month}/6` });
     const page = await named(tab, EVENT_IMPORT, table);
-    const court = { "表の「全面」": allIn(page.text) };
+    const court = { "表の「全面」": allCourtsIn(page.text) };
     const common = await send(tab, page, "common", picks(page, { ...PICKUP, ...court }));
     const confirm = await send(tab, common, "check", PAYS);
     assert.deepEqual(sums(confirm.text), { total: 2, fresh: 2, bad: 0 });
@@ -294,7 +292,7 @@ test("「すべてのコート」で確かめた後に、コートを隠すか�
       own().map(({ n, courts }) => [n, courts]),
       [[3, ["A"]]],
     );
-    const fixed = await send(tab, done, "run", { "2-courtId": allIn(done.text) });
+    const fixed = await send(tab, done, "run", { "2-courtId": allCourtsIn(done.text) });
     assert.deepEqual(sums(fixed.text), { total: 2, added: 2, bad: 0 });
     assert.deepEqual(own()[0]?.courts, surfaces.slice(0, left));
   }

@@ -125,9 +125,9 @@ const ownClosure = z.object({
   endAt: date,
   note: z.string(),
 });
-/** 表の行（?2 の n）と、同じ表を取り込んだ回（?3）の組み合わせ。ほかの施設の回は除く */
+/** 表の行（?2 の n）と、同じ表を取り込んだ回（?3）の組み合わせ。ほかの施設の回は除く。施設のほかの回を読まないように、この順に引く（CROSS JOIN） */
 const RUNS = `json_each(?2) r CROSS JOIN json_each(?3) run
-  JOIN "importRun" i ON i."id" = run."value" AND i."tenantId" = ?1`;
+  CROSS JOIN "importRun" i ON i."id" = run."value" AND +i."tenantId" = ?1`;
 /** 取り消した回の予約は、行が残っていても、入っていないとする（取り消した後に、同じ表を取り込み直せるように） */
 const OWN_BOOKINGS = `SELECT r."value" AS "n", b."id", b."courtId", b."startAt", b."endAt", b."kind", b."price",
     b."teamName", b."memo", b."status", b."guestMark", p."name"

@@ -121,6 +121,7 @@ test("お客さんを 1 人引くときは、施設のほかのお客さんを�
     // 名簿の取り込みでは、送られた人の数だけ引く
     imported: () => imports.registered("t1", ["r1", "r2"], people),
     add: () => imports.add("t1", ["r1", "r2"], people, STAFF),
+    samePhone: () => imports.samePhone("t1", ["r1", "r2"], people),
   };
   for (const [name, read] of Object.entries(reads)) await check(name, read, ["p|customer", "id|userId|email|phone"]);
 });
@@ -273,6 +274,8 @@ test("予約と休業を取り込み、回を取り消すときは、ほかの�
   };
   for (const [name, read] of Object.entries({ ...reads, ...uses }))
     if (name !== "list") await check(name, read, ["u|courtUse", "startAt|id|bookingId"], "[<=>]");
+  // 回は、送られた ID だけで引く（施設の回が増えても、読む行が増えない）
+  for (const read of [reads.lookBookings, uses.lookClosures]) await check("回", read, ["i", "id"]);
 });
 
 test("公開するまでの一覧は、その施設の回と、回で入ったものだけを、索引で引く。ほかのお客さん・予約・休業・イベントは読まない", async () => {

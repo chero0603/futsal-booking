@@ -32,6 +32,9 @@ const statusOf = (errors: FieldError[]) => (errors.length ? 400 : 200);
 
 /** 列を合わせる画面に送る表の文字数。スクリプトは、見出しと 5 行だけを送る */
 const MAX_TEXT = 200_000;
+/** 表の列の数。列を合わせる画面は、項目ごとに、どの列も並べるので、多いと画面が大きくなりすぎる */
+const MAX_COLUMNS = 300;
+const TOO_WIDE = "表の列が多すぎます。使う列だけを選んで、貼り付け直してください。";
 /** 1 回に確かめる分の文字数。100 行なら、1 行の平均が 1 万文字まで */
 const MAX_LINES = 1_000_000;
 /** 確かめた行（rows）の文字数。囲みの引用符が付き、値の中の引用符は 2 つになるので、MAX_LINES の 2 倍より大きくする */
@@ -58,6 +61,7 @@ const tooMany = ({ words, path }: Sheet) =>
  */
 export async function dataPage(c: C, o: OpenedFacility, sheet: Sheet, text?: string, errors: FieldError[] = []) {
   const runs = (await c.var.store.imports.list(o.tenant.id)).map((run) => ({
+    id: run.canceled ? null : run.id,
     href: runPath(o.tenant.id, run.kind, run.id),
     at: formatJst(run.createdAt),
     text: run.canceled ? "取り消し済み" : RUN_KINDS[run.kind].countText(run.count),
@@ -105,12 +109,23 @@ function firstOf(table: string[][], { isHeading }: Sheet, { skip }: Sent) {
 /**
  * 長すぎて（MAX_TEXT）、列を合わせる画面に出せない表を断るわけ。行も多ければ、行の数を知らせる。スクリプトは、見出しと 5 行だけを、列の数
  * （width）と一緒に送るので、行は多くない。わけを選ぶだけなので、表としては読まずに（計算の時間を使う）、はじめの MAX_TEXT 字の、引用符の外の
- * 行を数える。切ったところで閉じていない引用符は、その後ろごと 1 つの値とする
+ * 行を数える。切ったところで閉じていない引用符は、その後ろごと 1 つの値とする。貼り付けた表（1 行目にタブがある）では、値に「"」が 1 つだけ
+ * 入っていることがあるので、囲みの中にタブを許さない（domain/import.ts の TABBED と同じ）
  */
 function longError(sheet: Sheet, { text = "", width }: Sent) {
-  const bare = text.slice(0, MAX_TEXT).replace(/"[^"]*(?:"|$)/g, "-");
+  const quoted = /^\s*[^\n]*\t/.test(text) ? /"[^"\t]*(?:"|$)/g : /"[^"]*(?:"|$)/g;
+  const bare = text.slice(0, MAX_TEXT).replace(quoted, "-");
   const count = bare.split(/[\r\n]+/).filter((row) => /[^\s,]/.test(row)).length;
   return width === undefined && count > MAX_PARTS[sheet.path] + 1 ? tooMany(sheet) : TOO_LONG;
+}
+
+/**
+ * 選べる列の数。1 行目が題名だけの CSV でも、後の行の列を選べるように、いちばん多い行で数える。多すぎるときだけ、見出しも値も空の、後ろの列を
+ * 除く（表の行の全体を選んで写すと、空の列が続くことがあるため）
+ */
+function widthOf(lines: string[][]) {
+  const width = Math.max(...lines.map((cells) => cells.length));
+  return width > MAX_COLUMNS ? Math.max(...lines.map((cells) => cells.findLastIndex(Boolean) + 1)) : width;
 }
 
 /**
@@ -127,8 +142,8 @@ function columnsPage(c: C, o: OpenedFacility, sheet: Sheet, sent: Sent, errors: 
   // 見出しかどうかは、次の画面で選べるので、その後の行だけを数える
   if (after.length > MAX_PARTS[sheet.path]) return dataPage(c, o, sheet, text, errorOn("text", tooMany(sheet)));
   if (top < 0 || !rows.length) return dataPage(c, o, sheet, text, errorOn("text", nothing(words)));
-  // 1 行目が題名だけの CSV でも、後の行の列を選べるようにする
-  const width = Math.max(...[first, ...after].map((cells) => cells.length));
+  const width = widthOf([first, ...after]);
+  if (width > MAX_COLUMNS) return dataPage(c, o, sheet, text, errorOn("text", TOO_WIDE));
   const labels = Array.from({ length: width }, (_, i) => {
     const sample = rows.map((cells) => cells[i]).find(Boolean) ?? "";
     const heading = (isHeaded && first[i]) || `${i + 1} 列目`;

@@ -25,6 +25,7 @@ import {
 } from "./flows.ts";
 import {
   AGREED,
+  allCourtsIn,
   asked,
   CONFIRM,
   confirmed,
@@ -92,7 +93,7 @@ test("休業の表を取り込むと、時刻の無い行は 1 日の休業に�
     ["表の「Bコート」", "1", "B", options],
   ]);
 
-  const confirm = await sendClosures(tab, page, "check", picks(page, { "表の「全面」": "all" }));
+  const confirm = await sendClosures(tab, page, "check", picks(page, { "表の「全面」": allCourtsIn(page.text) }));
   assert.equal(screen(confirm).heading, CONFIRM);
   assert.deepEqual(sums(confirm.text), { total: 3, fresh: 2, bad: 1 });
   assert.deepEqual(screen(confirm).errors, { "4-end": "4 行目：始まりと終わりの、両方の時刻を入れてください。" });
@@ -130,7 +131,7 @@ test("休業の表にコートの列が無ければ、どの休業にも使う�
   const refused = await keeps(app, () => sendClosures(tab, page, "check"));
   assert.deepEqual([refused.status, screen(refused).heading], [400, "コートを合わせてください"]);
   assert.deepEqual(screen(refused).errors, { "court-": "コートを選んでください。" });
-  const confirm = await sendClosures(tab, refused, "check", { "court-": "all" });
+  const confirm = await sendClosures(tab, refused, "check", { "court-": allCourtsIn(refused.text) });
   await sendClosures(tab, confirm, "run");
   assert.equal(uses(app).length, 4);
 });
@@ -156,7 +157,9 @@ test("貸していない時間・続いた日・30 文字を超える理由の�
 test("休業の回を取り消すと、面の数を出してから、休業をやめる。直した休業は残す", async (t) => {
   const { app, tab } = await manager(t);
   const text = `${CLOSED}2027/1/1\t\t\t全館\t正月\n2027/1/2\t13:00\t15:00\tAコート\t`;
-  const done = await sendClosures(tab, await confirmed(tab, CLOSURES, text, { "表の「全館」": "all" }), "run");
+  const page = await named(tab, CLOSURES, text);
+  const confirm = await sendClosures(tab, page, "check", picks(page, { "表の「全館」": allCourtsIn(page.text) }));
+  const done = await sendClosures(tab, confirm, "run");
   const run = runOf(done.text);
   assert.deepEqual(names((await tab.get(CLOSURES)).text, /<span>(休業 .*?)<\/span>/g), ["休業 3 面"]);
   const [id] = rows(app, "courtUse", "id", "startAt").find(([, at]) => String(at).startsWith("2027-01-02")) ?? [];
@@ -179,6 +182,53 @@ test("休業の回を取り消すと、面の数を出してから、休業を�
   assert.match(after.text, new RegExp(`<a href="${CLOSURES}">`));
   assert.deepEqual(uses(app), ["A 2027-01-02T13:00 16:00"]);
   assert.match((await tab.get(CLOSURES)).text, /<span>取り消し済み<\/span>/);
+});
+
+test("「すべてのコート」で確かめた後に、面が増えるか減ると、確かめたときと違う面では休業を入れずに、その行だけが残る。選び直すと、いまの面で入る。面が同じなら、そのまま入る", async (t) => {
+  const { app, tab } = await manager(t);
+  const set = (id: string, column: "hidden" | "position", value: number) =>
+    app.db.prepare(`UPDATE "court" SET "${column}" = ? WHERE "id" = ?`).run(value, id);
+  const addC = () =>
+    app.db.exec(`INSERT INTO "court" ("id", "tenantId", "name", "position") VALUES ('C', 't1', 'Cコート', 9)`);
+  const [hide, show] = [(id: string) => set(id, "hidden", 1), (id: string) => set(id, "hidden", 0)];
+  const cases = [
+    // つなげて貸すコート（AB）が、まだ B の面を使う
+    { name: "面が同じ", after: () => hide("B"), now: ["A", "B"], stays: true },
+    { name: "減る", after: () => hide("AB"), now: ["A"], stays: false },
+    { name: "増える", after: () => show("B"), now: ["A", "B"], stays: false },
+    { name: "つなげて貸すコートを出す", after: () => show("AB"), now: ["A", "B"], stays: true },
+    { name: "並べ替える", after: () => set("B", "position", -1), now: ["A", "B"], stays: true },
+    { name: "新しい面を足す", after: addC, now: ["A", "B", "C"], stays: false },
+  ];
+  for (const [i, { name, after, now, stays }] of cases.entries()) {
+    const day = (n: number) => `2027-${String(i + 1).padStart(2, "0")}-0${n}`;
+    const text = `${CLOSED}${day(1)}\t\t\t全館\t\n${day(2)}\t\t\tすべてのコート\t\n${day(3)}\t\t\tAコート\t`;
+    const page = await named(tab, CLOSURES, text);
+    assert.equal(
+      asked(page.text)["表の「すべてのコート」"]?.value,
+      allCourtsIn(page.text),
+      "名前が同じなら、選んである",
+    );
+    const confirm = await sendClosures(tab, page, "check", picks(page, { "表の「全館」": allCourtsIn(page.text) }));
+    assert.deepEqual(sums(confirm.text), { total: 3, fresh: 3, bad: 0 }, name);
+    after();
+    const closed = () => uses(app).filter((line) => line.slice(2, 9) === day(1).slice(0, 7));
+    const on = (n: number, ids: string[]) => ids.map((id) => `${id} ${day(n)}T00:00 00:00`);
+    const all = [...on(1, now), ...on(2, now), ...on(3, ["A"])].toSorted((a, b) => a.localeCompare(b));
+    const done = await sendClosures(tab, confirm, "run");
+    if (stays) {
+      assert.deepEqual([sums(done.text), closed()], [{ total: 3, added: 3, bad: 0 }, all], name);
+      continue;
+    }
+    assert.deepEqual([sums(done.text), closed()], [{ total: 3, added: 1, bad: 2 }, on(3, ["A"])], name);
+    assert.deepEqual(screen(done).errors, {
+      "2-courtId": "2 行目：コートを選んでください。",
+      "3-courtId": "3 行目：コートを選んでください。",
+    });
+    const chosen = allCourtsIn(done.text);
+    const fixed = await sendClosures(tab, done, "run", { "2-courtId": chosen, "3-courtId": chosen });
+    assert.deepEqual([sums(fixed.text), closed()], [{ total: 3, added: 3, bad: 0 }, all], name);
+  }
 });
 
 test("もう入っている休業の行は、変えずにとばす。台帳で直した後に送り直すと、その休業の画面を知らせる", async (t) => {
@@ -535,7 +585,6 @@ test("予約の表を取り込むと、台帳に出る。確認の画面に、�
     "5-date": "5 行目：日付は、2027/1/5 のように、年から書いてください。",
     "5-name": "5 行目：名前を入力してください。",
     "5-phone": "5 行目：電話番号かメールアドレスの、どちらかを入力してください。",
-    "5-email": "5 行目：電話番号かメールアドレスの、どちらかを入力してください。",
     "5-teamName": "5 行目：チーム名は30文字以内で入力してください。",
     "5-price": "5 行目：料金は、0〜24,000,000 の数字で入力してください。",
     "5-memo": "5 行目：メモは200文字以内で入力してください。",
@@ -544,6 +593,7 @@ test("予約の表を取り込むと、台帳に出る。確認の画面に、�
     "8-start":
       "8 行目：この時間の料金がありません。時刻か料金の種類を直すか、先に、設定でコートの料金を足してください。",
   });
+  assert.equal(fixing(confirm.text, 5)?.["メールアドレス"], "", "誤りは電話番号の欄だけでも、どちらも入れられる");
   const times = { 日付: "2027/12/24", 始まり: "19:00", 終わり: "21:00" };
   assert.deepEqual(fixing(confirm.text, 6), times);
   assert.deepEqual(fixing(confirm.text, 8), {
@@ -1331,7 +1381,7 @@ test("取り込んだ後に、お客さんの列を選び直して送ると、�
   assert.equal(rows(app, "customer").length, 5);
 });
 
-test("直しが要る予約を、CSV に書き出せる。選んだコートの番号ではなく、表に書いてあった名前が入る", async (t) => {
+test("直しが要る予約を、CSV に書き出せる。表に書いてあった名前ではなく、選んだコートの名前が入る", async (t) => {
   const { tab } = await manager(t);
   const confirm = await confirmed(tab, BOOKINGS, tableOf({ date: "1/5", court: "全面", team: "=1+1" }, {}), {
     "表の「全面」": "AB",
@@ -1362,7 +1412,7 @@ test("直しが要る予約を、CSV に書き出せる。選んだコートの�
       "1/5",
       "19:00",
       "21:00",
-      "全面",
+      "A＋B",
       "山田 太郎",
       "9012345678",
       "",
@@ -1383,6 +1433,82 @@ test("直しが要る予約を、CSV に書き出せる。選んだコートの�
   );
   const again = await tab.post(CLOSURES, { do: "left", left: row2 });
   assert.equal(sentOf((await pasted(tab, CLOSURES, again.text)).text)["note"], "5");
+});
+
+/** 直しが要る行を書き出した CSV（画面の、いちばん下のボタン） */
+async function savedCsv(tab: Tab, path: string, html: string) {
+  const [, left = ""] = /form="left" name="left" value="([^"]*)"/.exec(html) ?? [];
+  return (await tab.post(path, { left: unescape(left), do: "left" })).text.replace("\uFEFF", "");
+}
+
+test("直しが要る行で、コートと料金の種類を選び直すと、見出しと、書き出した CSV が、選んだものになる。取り込み直すと、選んだコートに入る", async (t) => {
+  const { app, tab } = await manager(t);
+  const wrong = await confirmed(
+    tab,
+    BOOKINGS,
+    tableOf({ court: "Bコート", kind: "一般会員", start: "8:00", end: "9:00" }),
+  );
+  // コートを A に、種類を学生に直しても、時刻に誤りが残る
+  const confirm = await sendBookings(tab, wrong, "check", { "2-courtId": "A", "2-kindId": "student" });
+  assert.deepEqual(Object.keys(screen(confirm).errors), ["2-start"]);
+  assert.match(confirm.text, /<legend>2 行目　2027\/1\/5 8:00　Aコート　山田 太郎<\/legend>/);
+  // 選ぶ欄の名前には、表に書いてあった名前が残る
+  assert.equal(fixing(confirm.text, 2)?.["料金の種類（表では「一般会員」）"], "student");
+  const file = await savedCsv(tab, BOOKINGS, confirm.text);
+  const page = await named(tab, BOOKINGS, file.replace('"8:00","9:00"', '"14:00","15:00"'));
+  assert.deepEqual(
+    Object.entries(asked(page.text)).map(([label, { value }]) => [label, value]),
+    [
+      ["表の「Aコート」", "A"],
+      ["表の「学生」", "student"],
+    ],
+  );
+  await sendBookings(tab, await sendBookings(tab, page, "check"), "run", AGREED);
+  assert.deepEqual(bookings(app), [["A", "2027-01-05T14:00", "15:00", "student", 5000, "", "", "booked"]]);
+
+  // 選んだコートが使えなくなったら、表に書いてあった名前に戻る
+  app.db.exec(`UPDATE "court" SET "hidden" = 1 WHERE "id" = 'A'`);
+  const gone = await sendBookings(tab, confirm, "check");
+  assert.match(gone.text, /<legend>2 行目　2027\/1\/5 8:00　Bコート　山田 太郎<\/legend>/);
+  assert.equal(readTable(await savedCsv(tab, BOOKINGS, gone.text))[1]?.[4], "Bコート");
+});
+
+test("直しが要る休業の CSV にも、選んだコートの名前が入り、取り込み直すと、選んだコートに入る", async (t) => {
+  const { app, tab } = await manager(t);
+  const text = `${CLOSED}1/1\t\t\tAコート\t正月\n1/2\t\t\t全館\t`;
+  const wrong = await confirmed(tab, CLOSURES, text);
+  const chosen = { "2-courtId": "B", "3-courtId": allCourtsIn(wrong.text) };
+  const confirm = await sendClosures(tab, wrong, "check", chosen);
+  assert.deepEqual(names(confirm.text, /<legend>(.*?)<\/legend>/g), [
+    "2 行目　1/1　Bコート",
+    "3 行目　1/2　すべてのコート",
+  ]);
+  const file = await savedCsv(tab, CLOSURES, confirm.text);
+  const page = await named(tab, CLOSURES, file.replaceAll('"1/', '"2027/1/'));
+  await sendClosures(tab, await sendClosures(tab, page, "check"), "run");
+  assert.deepEqual(uses(app), ["A 2027-01-02T00:00 00:00", "B 2027-01-01T00:00 00:00", "B 2027-01-02T00:00 00:00"]);
+});
+
+test("いっしょに足すお客さんと同じ電話番号の人が、もういれば、予約の確認の画面にも、件数と、だれがもういるかが出る", async (t) => {
+  const { app, tab } = await manager(t);
+  app.db.exec(`INSERT INTO "customer" ("id", "tenantId", "phone", "name", "byStaff", "createdAt")
+    VALUES ('c1', 't1', '09012345678', '山田 太郎', 1, '')`);
+  const text = tableOf(
+    {},
+    { court: "Bコート", name: "ヤマダ タロウ" },
+    { ...PAIR, name: "佐藤", phone: "09011110000" },
+  );
+  const confirm = await confirmed(tab, BOOKINGS, text);
+  assert.deepEqual(sums(confirm.text), { total: 3, fresh: 3, restored: 2, near: 1, bad: 0 });
+  assert.match(
+    main(confirm.text),
+    /新しく入る予約のうち、いっしょに足すお客さんと同じ電話番号の人が、もういる予約 1 件/,
+  );
+  assert.deepEqual(listed(confirm.text, "near"), ["3 行目　ヤマダ タロウ　09012345678（もういる人：山田 太郎）"]);
+  assert.match(main(confirm.text), /同じ人なら、取り込んだ後に、お客さんの画面で、1 人にまとめてください。/);
+  const done = await sendBookings(tab, confirm, "run", AGREED);
+  assert.deepEqual(sums(done.text), { total: 3, added: 3, restored: 2, bad: 0 });
+  assert.equal(rows(app, "customer").length, 3);
 });
 
 test("確認が終わるまで、DB・ログ・URL・題名のどこにも、予約の表を残さない。操作の記録に、名前・連絡先・メモを残さない", async (t) => {

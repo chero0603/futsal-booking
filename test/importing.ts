@@ -113,6 +113,9 @@ export async function confirmed(tab: Tab, path: string, text: string, choices: V
   assert.equal(screen(confirm).heading, CONFIRM);
   return confirm;
 }
+/** 選ぶ欄の「すべてのコート」の値 */
+export const allCourtsIn = (html: string) =>
+  /<option value="([^"]*)"[^>]*>すべてのコート</.exec(html)?.[1] ?? assert.fail("「すべてのコート」が無い");
 /** 開いて見る一覧（id は data-people の値）の文 */
 export const listed = (html: string, id: string) =>
   names(new RegExp(`<details data-people="${id}">.*?</details>`, "s").exec(html)?.[0] ?? "", /<li>(.*?)<\/li>/g).map(

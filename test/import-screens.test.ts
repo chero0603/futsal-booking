@@ -4,10 +4,10 @@
 // 決まりは docs/booking-staff.md「取り込み」
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { readTable } from "../src/domain/import.ts";
+import { IMPORT_KINDS, MAX_PARTS, readTable } from "../src/domain/import.ts";
 import type { App } from "./app.ts";
 import { EVENTS, filled } from "./events.ts";
-import { addStaff, keeps, MINUTE, OWNER, rows, screen, staffTab, type Tab } from "./flows.ts";
+import { addStaff, addTenant, keeps, MINUTE, OWNER, rows, screen, staffTab, type Tab } from "./flows.ts";
 import {
   AGREED,
   asked,
@@ -17,6 +17,7 @@ import {
   EVENT_IMPORT,
   events,
   eventTable,
+  fixing,
   listed,
   main,
   named,
@@ -24,7 +25,6 @@ import {
   pasted,
   PAYS,
   PICKUP,
-  picks,
   runOf,
   RUNS,
   sender,
@@ -52,7 +52,6 @@ const TABLE = `${HEADINGS}山田 太郎\t9012345678\t\t2027/3/31
 田中\t090\t\t2027/13/1`;
 const ERRORS = {
   "4-phone": "4 行目：電話番号かメールアドレスの、どちらかを入力してください。",
-  "4-email": "4 行目：電話番号かメールアドレスの、どちらかを入力してください。",
   "5-phone": "5 行目：2 行目の人と、名前と電話番号が同じです。同じ人なら、このままで、1 人だけ入ります。",
   "6-phone": "6 行目：電話番号は、0 で始まる 10 桁か 11 桁で入力してください。",
   "6-memberUntil": "6 行目：メンバーの期限は、2027/3/31 のような日付で入力してください。",
@@ -99,6 +98,7 @@ test("データを渡す・列を合わせる・確認・結果と進む。見�
   );
   assert.deepEqual(sums(confirm.text), { ...COUNTS, noPhone: 1 });
   assert.deepEqual(page.errors, ERRORS);
+  assert.deepEqual(fixing(confirm.text, 4), { 電話番号: "", メールアドレス: "" }, "どちらを入れてもよい");
   assert.match(main(confirm.text), /新しく入る人のうち、電話番号の先頭の 0 を補った人 1 人/);
   assert.deepEqual(names(confirm.text.split("<details")[1] ?? "", /<li>(.*?)<\/li>/g), [
     "山田 太郎　09012345678　メンバー（2027年3月31日まで）",
@@ -133,6 +133,69 @@ test("データを渡す・列を合わせる・確認・結果と進む。見�
   assert.equal(runOf(more.text), runOf(done.text));
   assert.doesNotMatch(more.text.replace(/<[^>]* hidden>/g, ""), /value="run"/);
   assert.equal(app.mails().filter(({ to }) => to !== OWNER).length, 0, "お客さんに、メールを送らない");
+});
+
+test("新しく入る人と同じ電話番号の人が、もういれば、確認の画面に、人数と、だれがもういるかが出る。入る人は、これまでと変わらない", async (t) => {
+  const { app, tab } = await manager(t);
+  const near = (html: string) => [sums(html)["near"], listed(html, "near")];
+  const table = `${HEADINGS}山田 太郎\t09012345678\t\t\nヤマダ タロウ\t09012345678\t\t\n佐藤\t09011110000\t\t`;
+  // 同じ表の中の人どうしと、番号の無い人では、知らせない
+  const first = await checked(tab, `${table}\n鈴木\t\tsuzuki@example.jp\t`);
+  assert.deepEqual([sums(first.text)["fresh"], near(first.text)], [4, [undefined, []]]);
+  const run = runOf((await send(tab, first, "run", AGREED)).text).slice(RUNS.length);
+  const columns = await pasted(tab, PATH, `${HEADINGS}山田 次郎\t09012345678\t\t`);
+  // 同じ表の続き（次の 500 行）の家族。前の分で入ったままの人は、知らせない
+  const family = await send(tab, columns, "check", { first: "502", earlier: run });
+  assert.deepEqual([sums(family.text)["fresh"], near(family.text)], [1, [undefined, []]]);
+
+  // 2 人を 1 人にまとめて、「山田 太郎」を残す
+  const merge = `${LIST}/${run}-2/merge/${run}-3`;
+  const { text } = await tab.get(merge);
+  const sent = Object.entries(filled(text, merge)).map(([name, value]): [string, string] => [name, unescape(value)]);
+  const picked: Values = Object.fromEntries(sent);
+  assert.match((await tab.post(merge, { ...picked, name: "1" })).location ?? "", /done=merged/);
+  const again = await pasted(tab, PATH, table);
+  const others = "ヤマダ タロウ　09012345678（もういる人：山田 太郎）";
+  for (const earlier of ["", run]) {
+    const confirm = await send(tab, again, "check", { earlier });
+    assert.deepEqual(sums(confirm.text), { ...COUNTS, total: 3, fresh: 1, restored: 0, near: 1, known: 2, bad: 0 });
+    assert.deepEqual(near(confirm.text), [1, [others]]);
+    assert.match(main(confirm.text), /新しく入る人のうち、同じ電話番号の人が、もういる人 1 人/);
+    assert.match(main(confirm.text), /同じ人なら、取り込んだ後に、お客さんの画面で、1 人にまとめてください。/);
+  }
+  // 何人もいれば、はじめに登録した人と、ほかの人数。ほかの施設の人と、情報を消した人と、番号の無い人どうしは、数えない
+  addTenant(app, "t2", "かわ");
+  app.db.exec(`INSERT INTO "customer" ("id", "tenantId", "name", "phone", "createdAt") VALUES ('a', 't1', '前からの人', '09012345678', '2020'),
+      ('b', 't1', '退会した人', '09012345678', '2019'), ('c', 't2', 'ほかの施設の人', '09011112222', '2019'),
+      ('d', 't1', '番号の無い人', '', '2019'), ('nobody:t1', 't1', '', '', '2019');
+    DELETE FROM "customer" WHERE "id" = 'b'`);
+  const more = await checked(tab, `${table}\n田中\t09011112222\t\t\n高橋\t\ttakahashi@example.jp\t`);
+  assert.deepEqual(near(more.text), [1, ["ヤマダ タロウ　09012345678（もういる人：前からの人 ほか 1 人）"]]);
+
+  // 別の人として入る。入れた後は、もう知らせない
+  const done = await send(tab, more, "run", AGREED);
+  assert.deepEqual(sums(done.text), { total: 5, added: 3, restored: 0, noPhone: 1, known: 2, bad: 0 });
+  assert.ok(saved(app).some(([name]) => name === "ヤマダ タロウ"));
+});
+
+test("知らない種類の回があっても、4 つの取り込みの画面は開け、一覧には出ない。その回の画面からは、何も取り消されない", async (t) => {
+  const { app, tab } = await manager(t);
+  // 後で足した種類の回を作ってから、前の版のコードに戻したとき
+  const id = crypto.randomUUID();
+  app.db.exec(`INSERT INTO "importRun" ("id", "tenantId", "createdAt", "kind") VALUES ('${id}', 't1', '2026-12-20T00:00:00.000Z', 'later');
+    INSERT INTO "customer" ("id", "tenantId", "name", "phone", "createdAt", "importId", "asImported") VALUES ('${id}-2', 't1', '人', '09099999999', '', '${id}', 1);
+    INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "note", "importId")
+      VALUES ('${id}-2-A', 't1', 'A', '2027-01-05T10:00:00.000Z', '2027-01-05T12:00:00.000Z', '', '${id}')`);
+  for (const kind of IMPORT_KINDS) {
+    const { status, text } = await tab.get(`${TOP}/import/${kind}`);
+    assert.deepEqual([status, text.includes("これまでの取り込み")], [200, false], kind);
+  }
+  for (const kind of ["", ...IMPORT_KINDS]) {
+    const run = `${RUNS}${id}${kind && `?kind=${kind}`}`;
+    assert.equal((await tab.get(run)).status, 200, kind);
+    await keeps(app, () => tab.post(run));
+  }
+  assert.deepEqual(rows(app, "importRun", "kind", "canceledAt"), [["later", null]]);
 });
 
 test("名簿を使う権限の確認欄に印が無ければ、取り込まない", async (t) => {
@@ -181,7 +244,7 @@ test("取り込んだ回を選んで、消す人数と残す人数を確かめ�
   const done = await send(tab, confirm, "run", AGREED);
   const run = runOf(done.text);
   assert.deepEqual(
-    names((await tab.get(PATH)).text, new RegExp(`<li><a href="${run}">[^<]*</a><span>(.*?)</span>`, "g")),
+    names((await tab.get(PATH)).text, new RegExp(`<li[^>]*><a href="${run}">[^<]*</a><span>(.*?)</span>`, "g")),
     ["2 人"],
   );
   const customer = String(rows(app, "customer", "id")[0]?.[0]);
@@ -502,7 +565,7 @@ test("1 行目が見出しかどうかは、画面で選び直せる。連絡先
   const memo = await send(tab, start, "columns", { text: "山田 太郎\t\t要確認：電話番号\n佐藤 花子\t09012345678\t" });
   const people = await send(tab, memo, "check", { name: "0", phone: "1" });
   assert.deepEqual(sums(people.text), { ...COUNTS, total: 2, fresh: 1, restored: 0, bad: 1 });
-  assert.deepEqual(Object.keys(screen(people).errors), ["1-phone", "1-email"]);
+  assert.deepEqual(Object.keys(screen(people).errors), ["1-phone"]);
   // 知らない見出しの表。空の行の後でも、選び直した行から取り込む。欄を間違えても、選んだものは残る
   const text = "\n代表者名\t連絡先\n山田\t09000000001";
   const columns = await send(tab, start, "columns", { text });
@@ -852,6 +915,57 @@ test("見出しと 5 行だけで 20 万字を超える表は、行の数でな�
   assert.equal(screen(await send(tab, start, "columns", { text: sized(200_000) })).heading, COLUMNS_HEADING);
 });
 
+test("行も文字も多すぎる表は、備考に閉じていない引用符があっても、行の数を知らせる", async (t) => {
+  const { app, tab } = await manager(t);
+  for (const kind of ["customers", "bookings"] as const) {
+    const path = `${TOP}/import/${kind}`;
+    const start = await tab.get(path);
+    // 「同上」の意味などで、「"」だけの備考が、1 人のときと、離れた 2 人のとき
+    for (const marked of [[], [0], [150], [0, 150], [0, 1, 290]]) {
+      const lines = linesTo(300, "あ".repeat(800)).map((line, i) =>
+        marked.includes(i) ? line.replace(/あ+/, '"') : line,
+      );
+      const text = `名前\t電話番号\t備考\n${lines.join("")}`;
+      assert.ok(text.length > 200_000);
+      const res = await keeps(app, () => sender(path)(tab, start, "columns", { text }));
+      const error = `一度に取り込めるのは、${MAX_PARTS[kind]} ${kind === "customers" ? "人" : "件"}までです。分けて、貼り付けてください。`;
+      assert.deepEqual([res.status, screen(res).errors], [400, { text: error }], `${kind} ${marked.join()}`);
+    }
+  }
+});
+
+test("使う列を選びきれない表は、わけを知らせて、貼り付けた表を残す。300 列までと、後ろに空の列が続くだけの表は、取り込める", async (t) => {
+  const { app, tab } = await manager(t);
+  const start = await tab.get(PATH);
+  /** 見出し（headings 列）と、1 人（cells 列）の表 */
+  const wide = (headings: number, cells: number) => {
+    const rest = (count: number, text: string) => Array.from({ length: count - 2 }, (_, i) => `\t${text}${i}`).join("");
+    return `名前\t電話番号${rest(headings, "列")}\n山田\t09000000001${rest(cells, "値")}\n`;
+  };
+  for (const [headings, cells] of [
+    [301, 301],
+    [301, 2],
+    [2, 301],
+  ] as const) {
+    const text = wide(headings, cells);
+    const res = await keeps(app, () => send(tab, start, "columns", { text }));
+    const error = "表の列が多すぎます。使う列だけを選んで、貼り付け直してください。";
+    assert.deepEqual([res.status, screen(res).errors], [400, { text: error }], `${headings} ${cells}`);
+    assert.equal(sentOf(res.text)["text"], text.replaceAll("\n", "\r\n"));
+  }
+  const optionsIn = (html: string) => /<select id="name".*?<\/select>/s.exec(html)?.[0].split("<option").length;
+  assert.equal(optionsIn((await pasted(tab, PATH, wide(300, 300))).text), 302, "「この表には無い」と、300 列");
+  // 表の行の全体を選んで写したとき。空の列は、選ぶ欄に並べない
+  const empty = "\t".repeat(16_382);
+  const columns = await pasted(tab, PATH, `名前\t電話番号${empty}\n山田\t09000000001${empty}\n`);
+  assert.equal(optionsIn(columns.text), 4);
+  const confirm = await send(tab, columns, "check");
+  await send(tab, confirm, "run", AGREED);
+  assert.deepEqual(saved(app), [["山田", "09000000001", null, null]]);
+  // 300 列までの表は、空の列も、これまでどおり並べる
+  assert.equal(optionsIn((await pasted(tab, PATH, `名前\t電話番号\t\t\n山田\t09000000002\t\t`)).text), 6);
+});
+
 test("1 行目が題名だけの CSV でも、いちばん列の多い行までの、どの列も選べる。後の値に、囲んでいないタブがあっても同じ", async (t) => {
   const { app, tab } = await manager(t);
   const text = '"会員名簿\t2026年"\n名前,電話\n山\t田,09000000001\n佐藤,09000000002\n';
@@ -922,6 +1036,26 @@ test("送られた本文が大きすぎれば、読み切る前に断る。文�
     do: "check",
   });
   assert.deepEqual(sums(full.text), { ...COUNTS, total: 1, fresh: 0, restored: 0, bad: 1 });
+});
+
+test("4 つの取り込みは、どれも同じ大きさまで受け取り、超えれば、貼り付けの画面でわけを知らせる。回を取り消す画面は、ほかの画面と同じ上限のまま", async (t) => {
+  const { app, tab } = await manager(t);
+  const statusOf = async (path: string, length: number) => {
+    tab.headers.set("content-length", String(length));
+    const res = await keeps(app, () =>
+      tab.post(path, { do: "columns", text: "日付\t名前\t電話番号\n2027/1/5\t山田\t09000000001" }),
+    );
+    return [res.status, /<h1>/.test(res.text) ? screen(res).errors : null] as const;
+  };
+  for (const kind of IMPORT_KINDS) {
+    const path = `${TOP}/import/${kind}`;
+    for (const length of [10 * 1024 * 1024 + 1, 20_000_000])
+      assert.deepEqual(await statusOf(path, length), [200, {}], `${kind} ${length}`);
+    assert.deepEqual(await statusOf(path, 20_000_001), [400, { text: TOO_LONG }], kind);
+    // 名前の似た、ほかのパスは、外さない
+    assert.equal((await statusOf(`${path}/x`, 10 * 1024 * 1024 + 1))[0], 413, kind);
+  }
+  assert.equal((await statusOf(RUNS + crypto.randomUUID(), 10 * 1024 * 1024 + 1))[0], 413);
 });
 
 test("大きすぎる本文でも、使えない人には 403、ログインから 10 分を過ぎた人には、本人の確認を求める", async (t) => {
@@ -1174,8 +1308,13 @@ test("直しが要るイベントを書き出した CSV は、直して、その
     const file = await tab.post(EVENT_IMPORT, { ...sent, do: "left" });
     return file.text.replace("\uFEFF", "");
   };
-  const table = eventTable({ start: "9:00", end: "11:00", deadline: "" }, { max: "10〜15名", deadline: "前日" });
-  const confirm = await confirmedEvents(tab, table, { ...PAYS, closeHours: "168" });
+  const given = { max: "10〜15名", deadline: "前日", court: "全面", type: "個人フットサル" };
+  const table = eventTable({ start: "9:00", end: "11:00", deadline: "" }, given);
+  const wrong = await confirmedEvents(tab, table, { ...PAYS, closeHours: "168" });
+  // コートと種類を選び直しても、定員に誤りが残る。選んだものの名前で書き出す
+  const both = /<option value="([^"]*)"[^>]*>Aコート・Bコート</.exec(wrong.text)?.[1] ?? assert.fail();
+  const confirm = await sendEvents(tab, wrong, "check", { "3-courtId": both, "3-typeId": "school" });
+  assert.match(main(confirm.text), /3 行目 2027\/1\/5 19:00 Aコート・Bコート エンジョイ個サル/);
   const file = await save(confirm.text);
   const headings = readTable(file)[0] ?? [];
   assert.deepEqual(headings, [
@@ -1196,21 +1335,22 @@ test("直しが要るイベントを書き出した CSV は、直して、その
   ]);
   const cells = readTable(file).slice(1, 3);
   assert.deepEqual(
-    cells.map((row) => [row[0], row[2], row[8], row[10], row[12]]),
+    cells.map((row) => [row[0], row[2], row[4], row[5], row[8], row[10], row[12]]),
     [
-      ["2", "9:00", "15名", "1,500円", "7日前の同じ時刻まで"],
-      ["3", "19:00", "10〜15名", "1,500円", "前日"],
+      ["2", "9:00", "Aコート", "個人参加", "15名", "1,500円", "7日前の同じ時刻まで"],
+      ["3", "19:00", "Aコート・Bコート", "スクール", "10〜15名", "1,500円", "前日"],
     ],
   );
   const fixed = file.replace('"9:00","11:00"', '"10:00","12:00"').replace("10〜15名", "15").replace("前日", "1日前");
-  const again = await confirmedEvents(tab, fixed);
+  // 選び直したコートと種類は、施設の名前なので、もう聞かれない
+  const again = await confirmedEvents(tab, fixed, PAYS, {});
   assert.deepEqual([screen(again).errors, sums(again.text)], [{}, { total: 2, fresh: 2, bad: 0 }]);
   await sendEvents(tab, again, "run");
   assert.deepEqual(
-    events(app).map(({ close, capacity }) => [close, capacity]),
+    events(app).map(({ close, capacity, courts, type }) => [close, capacity, courts, type]),
     [
-      [168, 15],
-      [24, 15],
+      [168, 15, ["A"], "pickup"],
+      [24, 15, ["A", "B"], "school"],
     ],
   );
 
@@ -1220,7 +1360,7 @@ test("直しが要るイベントを書き出した CSV は、直して、その
   const common = await save((await confirmedEvents(tab, early, priced, type)).text);
   assert.ok(!readTable(common)[0]?.some((heading) => heading.includes("料金")));
   const page = await named(tab, EVENT_IMPORT, common.replaceAll('"9:00"', '"19:00"'));
-  const next = await sendEvents(tab, page, "common", picks(page, { 種類が書いていない行: "pickup" }));
+  const next = await sendEvents(tab, page, "common");
   const { capacity, name, ...asks } = sentOf(next.text);
   assert.deepEqual([capacity, name, asks["price-general-visitor"]], [undefined, undefined, ""]);
   const last = await sendEvents(tab, next, "check", { "price-general-visitor": "1500" });

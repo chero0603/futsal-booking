@@ -96,8 +96,11 @@ const RUN = `i."id", i."kind", i."createdAt", i."canceledAt" IS NOT NULL AS "can
 /** 回の行の数。休業は、面の数でなく、表の行（ID の行目）の数。途中で止まった画面が、ここまでに入った数を出すのに使う */
 const LINES = `iif(i."kind" = 'closures', (SELECT count(DISTINCT CAST(substr("id", length(i."id") + 2) AS INTEGER))
   FROM "courtUse" WHERE ${closuresOf('i."id"')}), ${countOf(false)})`;
-/** 回 i が、取り込みの回か（1 週間分の複製の回は、week-copies.ts で見る） */
-const IS_IMPORT = `i."kind" <> 'week'`;
+/**
+ * 回 i が、知っている種類の、取り込みの回か（1 週間分の複製の回は、week-copies.ts で見る）。知らない種類（後で足して、前の版に戻したとき）は読まない。
+ * 読むと、runRow が受け付けず、取り込みの画面がどれも開けない
+ */
+const IS_IMPORT = `i."kind" IN (${IMPORT_KINDS.map((kind) => `'${kind}'`).join(", ")})`;
 /** count は、その回で入って、いまもある、お客さんの人数か、予約かイベントの件数か、休業の面の数 */
 const runRow = z.object({
   id: z.string(),
@@ -119,6 +122,9 @@ const foundRow = z.object({
   byEmail: flag,
 });
 
+/** n 行目の人と、同じ電話番号の人（いちばん先に登録した人の名前）と、そのほかの人数 */
+const sharedRow = z.object({ n: z.string(), name: z.string(), others: z.number() });
+
 export const importStore = (db: D1Database) => ({
   /** people のうち、もう登録されている人。runs は、同じ表を取り込んだ回（この回が先頭） */
   registered: (tenantId: string, runs: string[], people: Imported[]) =>
@@ -133,6 +139,23 @@ export const importStore = (db: D1Database) => ({
         )
         .bind(tenantId, JSON.stringify(people), JSON.stringify(runs)),
       foundRow,
+    ),
+
+  /**
+   * people のうち、同じ電話番号の人がもういる行。同じ表の回（runs）で入ったままの人は、数えない（前の 500 行で入った家族など。直した人と、
+   * まとめた人は数える）
+   */
+  samePhone: (tenantId: string, runs: string[], people: { n: string; phone: string }[]) =>
+    all(
+      db
+        .prepare(
+          `SELECT ${of("n")} AS "n", p."name", count(*) - 1 AS "others", min(p."createdAt" || ' ' || p."id") AS "first"
+           FROM json_each(?2) r JOIN "customer" p ON +p."tenantId" = ?1 AND p."phone" = ${of("phone")}
+           WHERE ${of("phone")} <> '' AND NOT (p."asImported" = 1 AND p."importId" IN (SELECT "value" FROM json_each(?3)))
+           GROUP BY r."key"`,
+        )
+        .bind(tenantId, JSON.stringify(people.map(({ n, phone }) => ({ n, phone }))), JSON.stringify(runs)),
+      sharedRow,
     ),
 
   /**
