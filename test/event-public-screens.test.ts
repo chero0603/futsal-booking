@@ -38,7 +38,7 @@ test("スケジュール表には、イベントの名前と、申し込みの�
     assert.deepEqual(await cell(), [`19時から21時まで、 エンジョイ個サル ${status}`]);
   }
   const { text } = await guest.get("/f/umi");
-  assert.match(text, new RegExp(`<li class="event [^"]*"><a href="${publicPath(path)}"><span class="unseen">`));
+  assert.match(text, new RegExp(`<li class="event [^"]*"><a href="${publicPath(path)}"[^>]*><span class="unseen">`));
   assert.match(text, /イベントは、名前を押すと、申し込めます。/);
 
   await press(tab, `${path}/cancel`, "中止する");

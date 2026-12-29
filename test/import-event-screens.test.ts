@@ -359,6 +359,17 @@ test("確認の画面に、お客さんに見えることと、締め切りを�
   assert.doesNotMatch(main(later.text), /すぐに申し込めます/);
 });
 
+test("料金の種類を隠されて、料金が無くなった行は、料金の所を空けずに、次の項目を続ける", async (t) => {
+  const { app, tab } = await manager(t);
+  const confirm = await confirmedEvents(tab, eventTable({}), { ...PAYS, "pays-student": "1" });
+  app.db.exec(`UPDATE "facility" SET "kinds" = json_set("kinds", '$[1].hidden', json('true'))`);
+  const refused = await send(tab, confirm, "run");
+  assert.equal(refused.status, 400);
+  assert.deepEqual(listed(refused.text, "fresh"), [
+    "2027年1月5日（火） 19:00〜21:00　Aコート　個人参加　エンジョイ個サル　定員 15人　締め切り 1月5日（火） 16:00まで",
+  ]);
+});
+
 // ---------- 重なり ----------
 
 test("表の中と、分けて送った前の分と重なる行に、前の行の番号と時間が出る。前の分がもう入った後でも同じ。確かめた後に埋まった行は、相手を出して残り、直すと入る", async (t) => {

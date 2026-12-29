@@ -176,7 +176,9 @@ export class Client {
     this.store(res);
     const loc = res.headers.get("location");
     const location = loc && (loc.startsWith(B) ? loc.slice(B.length) : loc);
-    return { status: res.status, location, headers: res.headers, text: await res.text() };
+    // 折らないものを囲む印（src/http/views/whole.ts）を外す。残すと、出ていてはいけない文を探しても、印で途切れて見つからない
+    const text = (await res.text()).replaceAll(/<\/?w-(?:one|run)>/g, "");
+    return { status: res.status, location, headers: res.headers, text };
   }
   get(path) {
     return this.req("GET", path);

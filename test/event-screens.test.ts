@@ -694,7 +694,7 @@ test("台帳の表には、イベントの名前と申し込みの数が出て�
       ["19時から21時まで、 エンジョイ個サル 5 / 15人"],
     );
   const cellOf = (html: string, event: string) =>
-    names(html, new RegExp(`<li class="event [^"]*"([^>]*)><a href="${event}">`, "g"));
+    names(html, new RegExp(`<li class="event [^"]*"([^>]*)><a href="${event}"`, "g"));
   const span = ' data-start="1140" data-end="1260"';
   assert.deepEqual(cellOf(text, path), [`${span} data-copy-only`, `${span} data-copy-only`]);
   // 1 面だけのイベントは、いまのコートも渡す（表でつかんで複製するとき、開くまでにもとが動いても、見えていたコートになる）
@@ -774,7 +774,7 @@ test("台帳を開くのと同時に、ほかのスタッフが作ったイベ�
     const { text } = await viewer.get(`${TOP}/schedule`);
     const shown = cells(text, 1).filter((cell) => cell.startsWith(`${start}時から${start + 2}時まで`));
     assert.deepEqual(shown, [`${start}時から${start + 2}時まで、 イベント`]);
-    assert.match(text, new RegExp(`<li class="event [^"]*"[^>]*><a href="${path}">`));
+    assert.match(text, new RegExp(`<li class="event [^"]*"[^>]*><a href="${path}"`));
     assert.equal(screen(await viewer.get(path)).heading, "エンジョイ個サル");
   }
 });

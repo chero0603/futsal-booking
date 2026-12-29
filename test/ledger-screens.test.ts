@@ -564,7 +564,7 @@ test("予約を入れると、受付番号・料金・電話番号の出た画�
     assert.ok(mails[0]?.text.includes(text), text);
   // つなげて貸すコートなので、使う 2 面の行に出る。選んだ予約のマスに印が付く
   const board = page.text.slice(page.text.indexOf('<div class="board'));
-  const current = names(board, /<a href="[^"]*" aria-current="true">(.*?)<\/a>/g).map(plain);
+  const current = names(board, /<a [^>]* aria-current="true">(.*?)<\/a>/g).map(plain);
   assert.deepEqual(current, Array(2).fill("19時から21時まで、 山田 太郎 みなとFC"));
 
   await book(tab, { start: String(h(10)), end: String(h(12)) });
@@ -1157,7 +1157,7 @@ test("コートと料金が無い施設では、足す所を案内する。隠�
   await book(tab, { court: "B", price: "18000", quoted: "18000" });
   app.db.prepare(`UPDATE "court" SET "hidden" = 1 WHERE "id" IN ('B', 'AB')`).run();
   const courts = async (date: string) =>
-    names((await tab.get(`${TOP}/schedule?date=${date}&view=day`)).text, /<h3 class="court-name">([^<]*)</g);
+    names((await tab.get(`${TOP}/schedule?date=${date}&view=day`)).text, /<h3 class="court-name"[^>]*>([^<]*)</g);
   assert.deepEqual(await courts(FRIDAY), ["Aコート", "Bコート"]);
   assert.deepEqual(await courts("2026-12-26"), ["Aコート"]);
   assert.equal((await tab.get(`${TOP}/schedule/new?court=B&date=${FRIDAY}&start=600`)).status, 404, "隠したコート");

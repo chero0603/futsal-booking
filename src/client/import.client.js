@@ -388,9 +388,10 @@
     // 同じ名前のファイルを直して選び直したときも、読み直す
     if (target.matches("#file")) target.value = "";
     // 誤りの一覧から欄へ移るときに、「戻る」の履歴を増やさない
-    if (target.matches("[data-error-summary] a")) {
+    const link = target.closest("[data-error-summary] a");
+    if (link) {
       event.preventDefault();
-      document.getElementById(target.hash.slice(1)).focus();
+      document.getElementById(link.hash.slice(1)).focus();
     }
   });
   const readFile = async ({ target }) => {
