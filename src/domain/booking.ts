@@ -32,8 +32,13 @@ export const newCode = (type: "court" | "event") =>
 /** 受付番号を、読み上げやすく 4 桁ずつに分ける */
 export const codeText = (code: string) => `${code.slice(0, 4)} ${code.slice(4)}`;
 
-/** スタッフの画面に出す、お客さんの名前。会員が退会すると名前を消すので、空ならそのことを書く。honorific は、名前に付ける敬称 */
-export const customerText = (name: string, honorific = "") => (name ? `${name}${honorific}` : "退会したお客さん");
+/**
+ * スタッフの画面に出す、お客さんの名前。退会などで情報を消したお客さんの予約は、だれのものか分からない形で残り、名前が空になる
+ * （docs/data-retention.md「退会」）。honorific は、名前に付ける敬称
+ */
+export const customerText = (name: string, honorific = "") => (name ? `${name}${honorific}` : "情報を消したお客さん");
+/** スタッフの画面に出す、受付番号。情報を消したお客さんのものは、番号も消してあるので null */
+export const customerCode = ({ name, code }: { name: string; code: string }) => (name ? codeText(code) : null);
 
 /** 予約のうち、スタッフが直せる所。court と kind は、画面に出す名前 */
 export type BookingContent = Period & { court: string; kind: string; price: number; teamName: string; memo: string };

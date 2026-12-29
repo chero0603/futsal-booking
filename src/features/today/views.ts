@@ -65,15 +65,15 @@ export const eventRow = (
 ${b.roster ? html`<div class="do"><a class="btn btn-small" href="${b.roster}">名簿</a>${b.left ? html` <span>来た人の受付が、まだ ${b.left} 件</span>` : ""}</div>` : ""}
 </li>`;
 
-/** 受け付ける人に見せる、予約の行 */
+/** 受け付ける人に見せる、予約の行。code は、受付番号（情報を消したお客さんなら null） */
 export const visitRow = (
-  b: Head & Visits & { teamName: string; caution: string; price: string; code: string },
+  b: Head & Visits & { teamName: string; caution: string; price: string; code: string | null },
 ): Html => html`<li id="b-${b.id}"${b.state ? html` class="done"` : ""}>
 <strong>${b.hours}</strong>
 <span>${b.court}</span>
 <div class="full"><a href="${b.href}" id="n-${b.id}">${b.name}</a>${b.teamName ? html` <span>${b.teamName}</span>` : ""}${cautionBand(b.caution)}</div>
 <span class="price">${b.price}</span>
-<span><small>受付番号</small> <span class="keep">${b.code}</span></span>
+<span>${b.code ? html`<small>受付番号</small> <span class="keep">${b.code}</span>` : ""}</span>
 ${visitForm(b)}
 </li>`;
 

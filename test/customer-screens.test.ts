@@ -244,7 +244,7 @@ test("見ている間に人が減って、続きのページが空になった�
   assert.match(lead((await tab.get(`${LIST}?page=2`)).text), /^お客さんは、まだいません。/);
 });
 
-test("メンバー・今月で期限が切れる・60 日来ていない・注意あり で絞り込める。退会した人は出ない", async (t) => {
+test("メンバー・今月で期限が切れる・60 日来ていない・注意あり で絞り込める。情報を消した人は出ない", async (t) => {
   const { app, tab } = await opened(t);
   // 期限: きのう・今日・月の終わり・来月
   put(app, "きのうまで", { until: "2026-12-22" });
@@ -318,7 +318,7 @@ test("メンバー・今月で期限が切れる・60 日来ていない・注�
     const note = "「受付」を付けた予約とイベントの日から数えます。一度も付けていない人は、入れていません。";
     assert.equal(found.text.includes(note), label === "60 日来ていない");
   }
-  app.db.exec('DELETE FROM "customer"');
+  app.db.exec(`DELETE FROM "customer" WHERE "name" <> ''`);
   for (const [name, text] of [
     ["member", "メンバーは、いません。"],
     ["lapsed", "60 日来ていないお客さんは、いません。"],
@@ -539,12 +539,16 @@ test("1,000 人を超えたら、ファイルを分ける。合わせると、�
   const { app, tab } = await opened(t, "owner");
   const insert = crowdOf(app);
   app.db.exec("BEGIN");
-  // いちばん新しい人を、表の途中に入れる（ファイルの分け方が、表に入れた順でなく、登録の順になるかを見る）
-  insert.run("c0", "いちばん新しい人", "2");
-  for (let i = 1; i < 1000; i++) insert.run(`c${i}`, `客${i}`, `${1000 + (i % 7)}`);
+  // 後から入れた人ほど、アドレスが前に来る（ファイルの分け方が、アドレスの索引の順でなく、登録の順になるかを見る）
+  const join = (name: string, i: number) => {
+    insert.run(`c${i}`, name, `${1000 + i}`);
+    app.db.prepare(`UPDATE "customer" SET "email" = ? WHERE "id" = ?`).run(`${9999 - i}@example.jp`, `c${i}`);
+  };
+  join("いちばん古い人", 0);
+  for (let i = 1; i < 1000; i++) join(`客${i}`, i);
   app.db.exec("COMMIT");
   assert.deepEqual(csvButtons((await tab.get(LIST)).text), ["全員（1,000 人）を、CSV に書き出す"]);
-  insert.run("last", "いちばん古い人", "0");
+  join("いちばん新しい人", 1000);
   const { text } = await tab.get(LIST);
   assert.equal(lead(text), "お客さんは、1,001 人です。予約か登録の新しい順に、1〜50 人目を出しています。");
   const labels = ["1 つめ（1,000 人）を、CSV に書き出す", "2 つめ（1 人）を、CSV に書き出す"];
@@ -561,8 +565,8 @@ test("1,000 人を超えたら、ファイルを分ける。合わせると、�
     ],
   );
   assert.equal(new Set(files.flatMap(({ lines }) => lines)).size, 1002, "見出しと、1,001 人");
-  assert.equal(files[0]?.lines[1], "いちばん古い人,,,");
-  assert.deepEqual(files[1]?.lines, [HEADINGS, "いちばん新しい人,,,"]);
+  assert.equal(files[0]?.lines[1], "いちばん古い人,,9999@example.jp,");
+  assert.deepEqual(files[1]?.lines, [HEADINGS, "いちばん新しい人,,8999@example.jp,"]);
   assert.deepEqual(exports(app), [`${BY} / 全員、1,000 人`, `${BY} / 全員、1 人`]);
 });
 
@@ -1068,13 +1072,13 @@ test("メモを確かめてから書き込むまでに変わったときも、�
   for (const { sql, status, left } of [
     { sql: `UPDATE "customer" SET "note" = 'ほかの人のメモ'`, status: 400, left: ["ほかの人のメモ", ""] },
     { sql: `UPDATE "customer" SET "caution" = '大声'`, status: 302, left: ["自分のメモ", "大声"] },
-    { sql: `UPDATE "customer" SET "name" = '', "phone" = ''`, status: 404, left: ["", ""] },
+    { sql: 'DELETE FROM "customer"', status: 404, left: undefined },
   ]) {
     const { app, tab } = await opened(t);
     const path = await add(tab);
     beforeBatch(app, 'SET "note"', () => app.db.exec(sql));
     assert.equal((await writeNote(tab, path, mine)).status, status, sql);
-    assert.deepEqual(notes(app), [left], sql);
+    assert.deepEqual(notes(app), left ? [left] : [], sql);
     assert.equal(audit(app).length, status === 302 ? 2 : 1, sql);
     t.mock.timers.reset();
   }
@@ -1309,7 +1313,7 @@ test("予約を入れる欄で、選んだ人の名前か電話番号を別の�
     ["山田 花子", PHONE, null, null],
   ]);
   // 欄を開いている間に退会した人のアドレスも、残さない
-  app.db.exec(`UPDATE "customer" SET "name" = '', "phone" = '', "email" = NULL WHERE "email" IS NOT NULL`);
+  app.db.exec('DELETE FROM "customer" WHERE "email" IS NOT NULL');
   assert.equal(emailOf(await change(page, {})), "");
 });
 
@@ -1449,7 +1453,7 @@ test("見ている間に情報が変わっていたら、上書きせずに、�
 test("確かめてから書き込むまでの間に変わったときも、上書きしない。その間に退会した人は、見つからない", async (t) => {
   for (const [sql, status] of [
     [`UPDATE "customer" SET "phone" = '09099999999'`, 400],
-    [`UPDATE "customer" SET "phone" = '', "name" = '', "email" = NULL, "memberUntil" = NULL`, 404],
+    ['DELETE FROM "customer"', 404],
   ] as const) {
     const { app, tab } = await opened(t);
     const path = await add(tab);

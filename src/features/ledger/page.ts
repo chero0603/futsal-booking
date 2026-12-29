@@ -43,7 +43,7 @@ const pickedQuery = (c: C): Record<string, string> => {
   const customer = c.req.query("customer");
   return customer ? { customer } : {};
 };
-/** 予約を入れるお客さん。ほかの施設の人・退会した人・いない人の ID と、外部スタッフなら null（選んでいない、ふつうの台帳にする） */
+/** 予約を入れるお客さん。ほかの施設の人・いない人の ID と、外部スタッフなら null（選んでいない、ふつうの台帳にする） */
 export async function pickedCustomer(c: C, o: OpenedFacility) {
   const { customer } = pickedQuery(c);
   return customer && isInsider(o.role) ? c.var.store.customers.find(o.tenant.id, customer) : null;

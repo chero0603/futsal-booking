@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { narrowedBy, searchKeys } from "../src/domain/customer.ts";
 import { mergedBy } from "../src/domain/customer-merge.ts";
-import { addDays, timeOf } from "../src/domain/jst.ts";
+import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { type Counted, figuresOf, type HourCount, type Spans } from "../src/domain/stats.ts";
 import { awayDays, type CancelCount } from "../src/domain/stats-details.ts";
 import { tenantStore } from "../src/infra/db/tenants.ts";
@@ -646,7 +646,7 @@ test("足が遠のいた人は、この 60 日は来ていなくて、その前�
   f.hold(["B"], "2026-08-03", [h(19), h(21)], { entries: [[missed, 1, { status: "canceled" }]] });
   const gone = f.person("退会した人");
   visit(gone, "2026-08-01", "2026-08-02");
-  f.db.prepare(`UPDATE "customer" SET "name" = '' WHERE "id" = ?`).run(gone);
+  f.db.prepare('DELETE FROM "customer" WHERE "id" = ?').run(gone);
   const theirs = f.person("ほかの施設の人", { tenantId: "t2" });
   for (const date of ["2026-08-01", "2026-08-02"]) f.book(theirs, ["Z"], date, [h(8), h(9)]);
 
@@ -703,7 +703,6 @@ function mixed(f: Facility, rnd: (n: number) => number) {
   const pick = <T>(list: readonly T[]) => list[rnd(list.length)] ?? assert.fail("見本が無い");
   const people = Array.from({ length: 30 }, (_, i) => f.person(`人 ${i}`));
   const other = f.person("ほかの施設の人", { tenantId: "t2" });
-  f.db.exec(`UPDATE "customer" SET "name" = '' WHERE "id" IN ('人 0', '人 1')`);
   const HOURS: [number, number][][] = [
     [],
     [[10, 23]],
@@ -756,6 +755,7 @@ function mixed(f: Facility, rnd: (n: number) => number) {
       }
     }
   }
+  f.db.exec(`DELETE FROM "customer" WHERE "id" IN ('人 0', '人 1')`);
 }
 const sum = <T>(rows: T[], of: (row: T) => number) => rows.reduce((n, row) => n + of(row), 0);
 
@@ -806,6 +806,136 @@ test("内訳の合計は、「数字」の画面の数と、どの期間でも�
     events += whole.lines.length;
   }
   assert.ok(events > 100, "見本が少ない");
+});
+
+// ---------- お客さんの情報を消しても、「数字」は変わらない（migrations/0026_erase_customer.sql） ----------
+
+/** 「数字」と、その内訳（足が遠のいた人のほか）を、いくつもの期間で数えたもの */
+async function numbers(f: Facility) {
+  const spans = [
+    // 週ごとと、月ごとと、ぜんぶ
+    ...Array.from({ length: 31 }, (_, i) => addDays("2026-05-18", 7 * i)).map((first) => [first, addDays(first, 6)]),
+    ...[5, 6, 7, 8, 9, 10, 11, 12].map((month) => [
+      `2026-${String(month).padStart(2, "0")}-01`,
+      addDays(`2026-${String(month + 1).padStart(2, "0")}-01`.replace("2026-13", "2027-01"), -1),
+    ]),
+    ["2026-05-01", "2026-12-31"],
+  ].map(([first = "", last = ""]) => ({ first, last }));
+  const found = [];
+  for (const now of spans) {
+    const both = { now, before: { first: addDays(now.first, -7), last: addDays(now.first, -1) } };
+    const cancels = await f.statsDetails.cancels("t1", now);
+    found.push({
+      ...both,
+      shown: await f.stats.read("t1", both),
+      courts: await f.statsDetails.courts("t1", both),
+      events: await f.statsDetails.events("t1", both, ALL),
+      cancels: cancels.map((row) => JSON.stringify(row)).sort(),
+    });
+  }
+  return found;
+}
+/** mixed に、取り込んだ人と、取り込んだ予約（回をまとめて取り消したものも）を混ぜ、入れた時刻をばらばらにする（使う日より後には入れられない） */
+function withImports(f: Facility, rnd: (n: number) => number) {
+  const canceledAt = "2026-09-15T03:04:05.006Z";
+  f.insert("importRun", { id: "r1", tenantId: "t1", createdAt: "" });
+  f.insert("importRun", { id: "r2", tenantId: "t1", createdAt: "", canceledAt, kind: "bookings" });
+  for (const [id] of f.rows("customer", "id"))
+    if (id !== "nobody:t1" && !rnd(6))
+      f.db.prepare(`UPDATE "customer" SET "importId" = 'r1' WHERE "id" = ?`).run(String(id));
+  for (const [id, startAt, status] of f.rows("booking", "id", "startAt", "status")) {
+    const day = dateOf(new Date(String(startAt)));
+    const createdAt = timeOf(addDays(day, -rnd(60)), rnd(1440)).toISOString();
+    const source = rnd(20) ? "staff" : "import";
+    f.db
+      .prepare(`UPDATE "booking" SET "source" = ?, "createdAt" = ? WHERE "id" = ? AND "customerId" <> 'nobody:t1'`)
+      .run(source, createdAt, String(id));
+    if (status === "canceled" && !rnd(5))
+      f.db
+        .prepare(`UPDATE "booking" SET "importId" = 'r2', "canceledAt" = ?, "canceledBy" = 'staff' WHERE "id" = ?`)
+        .run(canceledAt, String(id));
+  }
+}
+
+test("だれの情報を消しても、「数字」と内訳は、どの期間でも変わらない", async () => {
+  let newcomers = 0;
+  for (const seed of [314, 315, 316]) {
+    const f = facility();
+    const rnd = dice(seed);
+    mixed(f, rnd);
+    withImports(f, rnd);
+    const before = await numbers(f);
+    newcomers += sum(before, ({ shown }) => shown.now.uses?.newcomers ?? 0);
+    const people = f.rows("customer", "id").flat().map(String);
+    for (const gone of [people.filter(() => rnd(2)), people]) {
+      for (const id of gone) f.db.prepare(`DELETE FROM "customer" WHERE "id" = ? AND "name" <> ''`).run(id);
+      for (const [i, one] of (await numbers(f)).entries()) assert.deepEqual(one, before[i], `見本 ${seed}`);
+    }
+    assert.ok(f.rows("customer", "name").every(([name]) => name === ""));
+    // 取り込んだ時刻は、日だけを残す（同じ回で取り込んだ人の予約と、つながらないように）
+    const marks = new Set(f.rows("booking", "firstUntil").map(([mark]) => String(mark).replace(/^.*(?=T)/, "")));
+    assert.deepEqual(marks, new Set(["null", "9999", "T15:00:00.000Z"]), `見本 ${seed}`);
+  }
+  assert.ok(newcomers > 100, "はじめての人が、見本に少ない");
+});
+
+test("使っている最中に情報を消した人も、後で受付を付ければ、消さなかったときと同じだけ「はじめての人」に数える。来なかったと付けて、後で直しても同じ", async () => {
+  const past = "2026-06-01";
+  const hour = (n: number): [number, number] => [h(n), h(n + 1)];
+  /** 使っている 1 件より前のこと */
+  const pasts: Record<string, (f: Facility, who: string) => unknown> = {
+    はじめて: () => {},
+    前に来た: (f, who) => f.book(who, ["B"], past, hour(10)),
+    前にイベントに来た: (f, who) => f.hold(["B"], past, hour(10), { entries: [[who, 1]] }),
+    前は来なかった: (f, who) => f.book(who, ["B"], past, hour(10), { status: "noShow" }),
+    前は受付を付け忘れた: (f, who) => f.book(who, ["B"], past, hour(10), { status: "booked" }),
+    前は取り消した: (f, who) => f.book(who, ["B"], past, hour(10), { status: "canceled" }),
+    取り込んだ予約がある: (f, who) => f.book(who, ["B"], past, hour(10), { source: "import", status: "noShow" }),
+    取り込んだ人: (f, who) => f.db.prepare(`UPDATE "customer" SET "importId" = 'r1' WHERE "id" = ?`).run(who),
+  };
+  const marks = [["arrived"], ["noShow"], ["noShow", "booked", "arrived"], ["arrived", "booked"]];
+  const cases = Object.keys(pasts).flatMap((before) =>
+    marks.flatMap((statuses) => ["booking", "eventEntry"].map((table) => ({ before, statuses, table }))),
+  );
+  /**
+   * cases を 1 日に 1 つずつ並べ、受付を erasedAfter 回付けたところで情報を消したときの、その日の「はじめての人」（消さなければ null）。
+   * 始まっているかは、データベースの時計で見分けるので、どの日も、もう過ぎた日にする
+   */
+  const newcomers = async (erasedAfter: number | null) => {
+    const f = facility();
+    f.insert("importRun", { id: "r1", tenantId: "t1", createdAt: "" });
+    const found = [];
+    for (const [i, { before, statuses, table }] of cases.entries()) {
+      const [who, day] = [f.person(`人 ${i}`), addDays(past, 7 + i)];
+      // 前の来店が重ならないように、施設のふさがりは残さない
+      pasts[before]?.(f, who);
+      f.db.exec(`DELETE FROM "courtUse"`);
+      const using: Use = { status: "booked" };
+      if (table === "booking") f.book(who, ["A"], day, hour(19), using);
+      else f.hold(["A"], day, hour(19), { entries: [[who, 1, using]] });
+      const [id] = f.rows(table, "id").at(-1) ?? [];
+      for (const [n, status] of [null, ...statuses].entries()) {
+        if (status) f.db.prepare(`UPDATE "${table}" SET "status" = ? WHERE "id" = ?`).run(status, String(id));
+        if (n === erasedAfter) f.db.prepare(`DELETE FROM "customer" WHERE "id" = ?`).run(who);
+      }
+      const { now } = await counts(f, { now: { first: day, last: day }, before: { first: past, last: past } });
+      found.push({ ...cases[i], count: now.uses?.newcomers });
+    }
+    return found;
+  };
+  const kept = await newcomers(null);
+  assert.deepEqual(new Set(kept.map(({ count }) => count)), new Set([0, 1]), "見本に、数える人も数えない人もいる");
+  assert.deepEqual(await newcomers(0), kept, "受付の前に消した");
+  assert.deepEqual(await newcomers(1), kept, "受付を 1 回付けてから消した");
+});
+
+test("情報を消した人がまた来たら、はじめての人に、もう一度数える", async () => {
+  const f = facility();
+  f.book(f.person("a"), ["A"], SUNDAY, [h(10), h(11)]);
+  f.db.exec(`DELETE FROM "customer"`);
+  f.book(f.person("a"), ["A"], MONDAY, [h(10), h(11)]);
+  const { now, before } = await counts(f);
+  assert.deepEqual([before.uses?.newcomers, now.uses?.newcomers], [1, 1]);
 });
 
 test("足が遠のいた人は、全員が「60 日来ていない」の一覧にもいる", async () => {

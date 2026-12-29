@@ -387,7 +387,10 @@ await step("2 人に分かれたお客さんを見比べ、残すものを選ん
   assert.match(await textOf(phone.getByRole("status")), /^1 人にまとめました。/);
   assert.equal(await found.count(), 0);
   assert.equal(phone.url(), `${B}${LIST}/${hanako.id}?done=merged`);
-  assert.deepEqual({ ...customerOf("渚 はなこ") }, { ...hanako, name: "渚 はなこ", bySelf: 0 });
+  // 登録した日は、2 人のうち、新しいほうになる
+  const { createdAt } = twin;
+  assert.ok(createdAt > hanako.createdAt);
+  assert.deepEqual({ ...customerOf("渚 はなこ") }, { ...hanako, name: "渚 はなこ", bySelf: 0, createdAt });
   assert.deepEqual([customerOf(HANAKO.name), prices()], [undefined, before], "料金は変わらない");
   assert.deepEqual(records(hanako).slice(-2), [
     `customer.merge ${me} 消えたほうの ID ${twin.id}`,

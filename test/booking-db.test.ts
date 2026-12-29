@@ -497,7 +497,7 @@ test("スタッフが取り消した予約には、選んだ側（お客さん�
   );
 });
 
-test("退会でまとめて取り消した予約とイベントの申し込みは、お客さんが取り消したものになる", async () => {
+test("退会でまとめて取り消した予約とイベントの申し込みは、お客さんが取り消したものになる。取り消した時刻は、日だけが残る", async () => {
   const { addUser, bookings, events, entries, ownBookings, rows } = facilityDb();
   const now = new Date("2026-12-23T05:30:00.000Z");
   const taro = addUser("u1", MAIL.email);
@@ -514,7 +514,7 @@ test("退会でまとめて取り消した予約とイベントの申し込み�
   for (const table of ["booking", "eventEntry"])
     assert.deepEqual(
       rows(table, "status", "canceledAt", "canceledBy"),
-      [["canceled", now.toISOString(), "customer"]],
+      [["canceled", "2026-12-22T15:00:00.000Z", "customer"]],
       table,
     );
 });
@@ -552,5 +552,126 @@ test("記録を始める前からある予約と申し込みの、入口と取�
     for (const source of ["online", "staff", "import"]) db.exec(`UPDATE "${table}" SET "source" = '${source}'`);
     assert.throws(() => db.exec(`UPDATE "${table}" SET "source" = 'phone'`), /CHECK/, table);
     assert.throws(() => db.exec(`UPDATE "${table}" SET "canceledBy" = 'guest'`), /CHECK/, table);
+  }
+});
+
+// ---------- お客さんの情報を消した予約（docs/data-retention.md「退会」、migrations/0026_erase_customer.sql） ----------
+
+/** 消した後の予約の、人の情報の列 */
+const ERASED = {
+  customerId: "nobody:t1",
+  teamName: "",
+  showName: 0,
+  memo: "",
+  shareKey: null,
+  guestMark: null,
+  remindedAt: null,
+  noReminder: 0,
+};
+/** 予約の、すべての列（早い順） */
+const allBookings = ({ db }: Pick<ReturnType<typeof facilityDb>, "db">) =>
+  db
+    .prepare('SELECT * FROM "booking" ORDER BY "startAt"')
+    .all()
+    .map((row) => ({ ...row }));
+
+test("お客さんの行を消すと、予約から、チーム名・メモ・受付番号・共有と、取り込みとお知らせの印が消える。日時・コート・料金・キャンセル料・状態は残り、入れた時刻は利用の始まりに、取り消した時刻は日だけになる", async () => {
+  const facility = facilityDb();
+  const { bookings, db } = facility;
+  const add = async (start: number) => {
+    const own = { ...hour(start), customer: MAIL, teamName: "みなと", memo: "ビブス" };
+    return (await bookings.add("t1", own, log(), noMail, new Date("2026-12-20T05:30:12.345Z"))) ?? assert.fail();
+  };
+  const [, visited, missed, canceled] = [await add(10), await add(11), await add(12), await add(13)];
+  await bookings.visit("t1", booked(visited), { status: "arrived", cancelFee: null, detail: "" }, STAFF);
+  await bookings.visit("t1", booked(missed), { status: "noShow", cancelFee: 8000, detail: "" }, STAFF);
+  // 日本時間では、12/25 の 1 時
+  await bookings.cancel("t1", booked(canceled), 500, log(), null, new Date("2026-12-24T16:00:01.234Z"));
+  db.exec(`UPDATE "booking" SET "shareKey" = "id" || '!', "remindedAt" = 'x', "guestMark" = 7, "noReminder" = 1`);
+  const before = allBookings(facility);
+  db.exec(`DELETE FROM "customer"`);
+  assert.deepEqual(
+    allBookings(facility),
+    before.map((row) => ({
+      ...row,
+      ...ERASED,
+      code: row["id"],
+      createdAt: row["startAt"],
+      canceledAt: row["id"] === canceled ? "2026-12-24T15:00:00.000Z" : null,
+      // 「数字」の「はじめての人」に数える 1 件（src/infra/db/stats.ts）
+      firstUntil: row["id"] === visited ? "9999" : null,
+    })),
+  );
+});
+
+test("情報を消した予約を、開いたままの画面から直しても、受付をしても、取り消しても、いつもどおり変わり、書かれたチーム名とメモは残らない", async () => {
+  const facility = facilityDb();
+  const { bookings, db, rows } = facility;
+  const own = { ...hour(10), customer: MAIL, teamName: "みなと", memo: "ビブス" };
+  const id = (await bookings.add("t1", own, log(), noMail)) ?? assert.fail();
+  db.exec(`DELETE FROM "customer"`);
+  const [before = {}] = allBookings(facility);
+  const now = async () => allBookings(facility)[0];
+  const change = {
+    ...span(h(12), h(14)),
+    courtId: "A",
+    kind: "student",
+    price: 4000,
+    teamName: "みなと",
+    memo: "山田さん",
+  };
+  assert.equal(
+    await bookings.change("t1", { id, version: 1 }, { ...change, showName: true }, log("直した"), null),
+    "changed",
+  );
+  const moved = { startAt: change.startAt.toISOString(), endAt: change.endAt.toISOString(), courtId: "A" };
+  const changed = { ...before, ...moved, kind: "student", price: 4000, version: 2 };
+  assert.deepEqual(await now(), changed);
+  assert.equal(await bookings.showName("t1", id, "みなと"), false, "前のチーム名は、もう出せない");
+  const arrived = { status: "arrived", cancelFee: null, detail: "" } as const;
+  assert.equal(await bookings.visit("t1", booked(id, 2), arrived, STAFF), true);
+  assert.deepEqual(await now(), { ...changed, status: "arrived", arrivedBy: "staff", version: 3 });
+  const seen = { id, version: 3, status: "arrived", cancelFee: null };
+  assert.equal(await bookings.cancel("t1", seen, 500, log(), null, new Date("2026-12-24T14:59:59.999Z")), true);
+  assert.deepEqual(await now(), {
+    ...changed,
+    status: "canceled",
+    cancelFee: 500,
+    canceledAt: "2026-12-23T15:00:00.000Z",
+    canceledBy: "staff",
+    version: 4,
+  });
+  assert.deepEqual(rows("courtUse"), [], "コートが空く");
+  assert.deepEqual(
+    rows("auditLog", "action").flat(),
+    ["booking.create", "booking.change", "booking.visit", "booking.cancel"],
+    "操作の記録も、いつもどおり残る",
+  );
+});
+
+test("情報を消した予約の、人の情報のどの列に何を書いても、同じ文の中で消える。消していない人の予約には、書いたとおりに残る", async () => {
+  const facility = facilityDb();
+  const { bookings, db } = facility;
+  const gone = (await bookings.add("t1", { ...hour(10), customer: MAIL }, log(), noMail)) ?? assert.fail();
+  const kept = await bookings.add("t1", { ...hour(11), customer: { ...TARO, name: "残る人" } }, log(), noMail);
+  db.exec(`DELETE FROM "customer" WHERE "name" = '山田 太郎'`);
+  const [before] = allBookings(facility);
+  for (const [column, value] of Object.entries({
+    teamName: "みなと",
+    showName: 1,
+    memo: "ビブス",
+    code: "12345678",
+    shareKey: "key",
+    guestMark: 7,
+    remindedAt: "2026-12-24T09:00:00.000Z",
+    noReminder: 1,
+    canceledAt: "2026-12-24T09:00:00.000Z",
+  })) {
+    const write = db.prepare(`UPDATE "booking" SET "${column}" = ? WHERE "id" = ?`);
+    write.run(value, gone);
+    const canceledAt = column === "canceledAt" ? "2026-12-23T15:00:00.000Z" : null;
+    assert.deepEqual(allBookings(facility)[0], { ...before, canceledAt }, column);
+    write.run(value, kept);
+    assert.equal(allBookings(facility)[1]?.[column], value, column);
   }
 });

@@ -395,10 +395,10 @@ test("メモと注意を書くと、どちらを変えたかだけが、操作�
     `s1 / customer.change / ${id} / メモ、注意`,
     `s1 / customer.change / ${id} / 注意`,
   ]);
-  // 退会した人の行には、書き戻さない
-  db.db.prepare(`UPDATE "customer" SET "name" = '', "note" = '' WHERE "id" = ?`).run(id);
+  // 退会した人の行は、書き戻さない
+  db.db.prepare('DELETE FROM "customer" WHERE "id" = ?').run(id);
   assert.equal(await db.customers.changeNote("t1", empty, both, STAFF), false);
-  assert.deepEqual(saved()[0], ["", "", ""]);
+  assert.deepEqual(saved(), [["佐藤 花子", "", ""]]);
   assert.equal(audit(db).filter((row) => row.includes("customer.change")).length, 2 + 2);
 });
 

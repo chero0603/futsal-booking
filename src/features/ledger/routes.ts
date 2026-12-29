@@ -3,7 +3,7 @@
 import { Hono } from "hono";
 import { html } from "hono/html";
 import { canceledMail } from "../../domain/booking-mail.ts";
-import { codeText, customerText, isActive } from "../../domain/booking.ts";
+import { customerCode, customerText, isActive } from "../../domain/booking.ts";
 import { yen } from "../../domain/court-rate.ts";
 import { dateOf } from "../../domain/jst.ts";
 import { periodParts } from "../../domain/schedule.ts";
@@ -62,6 +62,7 @@ function bookingPage(c: C, o: OpenedFacility, booking: Booking, error: string | 
   const { id, startAt, name, phone, teamName, showName, email, price, memo, status, caution } = booking;
   const date = dateOf(startAt);
   const path = `/bookings/${id}`;
+  const code = customerCode(booking);
   const panel = bookingPanel({
     name: customerText(name, " 様"),
     caution,
@@ -74,7 +75,7 @@ function bookingPage(c: C, o: OpenedFacility, booking: Booking, error: string | 
       ...(phone ? [{ label: "電話番号", value: phone, tel: true }] : []),
       ...(email ? [{ label: "メールアドレス", value: email }] : []),
       { label: "料金", value: `${yen(price)}（${kindName(o, booking.kind)}）` },
-      { label: "受付番号", value: codeText(booking.code) },
+      ...(code ? [{ label: "受付番号", value: code }] : []),
       ...(status === "arrived" ? [{ label: "受付", value: arrivedText(booking) }] : []),
       ...(memo ? [{ label: "メモ", value: memo }] : []),
     ],

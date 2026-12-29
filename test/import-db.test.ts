@@ -13,6 +13,8 @@ import type { importEventStore } from "../src/infra/db/import-events.ts";
 import type { importUseStore } from "../src/infra/db/import-uses.ts";
 import { booked, booking, event, facilityDb, fill, FRIDAY, h, log, noMail, span, STAFF } from "./booking.ts";
 import { beforeBatch, migrate } from "./d1.ts";
+import { seeder, type Use } from "./stats.ts";
+import { putWait } from "./twins.ts";
 
 const UNTIL = "2027-03-31";
 const RUN = "r1";
@@ -320,18 +322,31 @@ test("同じ内容で保存しただけの人は、直したことにしない",
   assert.deepEqual(await f.count(), { canceled: false, count: 1, kept: 0 });
 });
 
-test("取り込んだ人が会員になって退会していたら、空になった行は、予約が無ければ、取り消しで消える", async () => {
+test("取り込んだ人が会員になって退会していたら、その回の人数に数えない。回を取り消しても、残した予約は消えない", async () => {
   const f = open();
   f.addUser("u1", "a@example.jp");
   f.addUser("u2", "b@example.jp");
-  const list = [person(2, { email: "a@example.jp" }), person(3, { email: "b@example.jp" })];
+  const list = [person(2, { email: "a@example.jp" }), person(3, { email: "b@example.jp" }), person(4)];
   await f.add(list);
   await f.bookings.add("t1", booking({ customer: person(3, { email: "b@example.jp" }) }), log(), noMail);
-  f.db.exec(`UPDATE "customer" SET "emailUsed" = 1; DELETE FROM "user"`);
-  assert.deepEqual(f.names(), ["", ""]);
-  assert.deepEqual(await f.count(), { canceled: false, count: 2, kept: 1 });
+  f.db.exec(`UPDATE "customer" SET "emailUsed" = 1 WHERE "email" IS NOT NULL; DELETE FROM "user"`);
+  assert.deepEqual(f.rows("customer", "id", "importId"), [
+    ["r1-4", RUN],
+    ["nobody:t1", null],
+  ]);
+  assert.deepEqual(await f.count(), { canceled: false, count: 1, kept: 0 });
   await f.cancel();
-  assert.deepEqual(f.rows("customer", "id").flat(), ["r1-3"]);
+  assert.deepEqual([f.rows("customer", "id"), f.rows("booking", "customerId")], [[["nobody:t1"]], [["nobody:t1"]]]);
+});
+
+test("お客さんの行を消しても、その人の電話番号と取り込んだ回が、同じアドレスの会員の行に写らない", async () => {
+  const f = open();
+  addMember(f, { phone: "" });
+  // 会員の行にアドレスが無く、同じアドレスの行が別にある
+  f.db.exec(`UPDATE "customer" SET "email" = NULL`);
+  await f.add([person(2, { email: "old@example.jp" })]);
+  f.db.exec(`DELETE FROM "customer" WHERE "id" = 'r1-2'`);
+  assert.deepEqual(f.rows("customer", "id", "phone", "importId"), [["mine-t1", "", null]]);
 });
 
 /** 会員 u1（old@example.jp）と、その施設 tenantId のお客さんの行 */
@@ -393,9 +408,9 @@ test("会員のアドレスの変更で、電話番号の無い人とまとま�
     moveMember(f);
     const merged = f.rows("customer", "id", "phone", "email", "memberUntil");
     assert.deepEqual(merged, [["mine-t1", phone, "new@example.jp", UNTIL]]);
-    // 退会すれば、番号も消える
+    // 退会すれば、行ごと消える
     f.db.exec(`DELETE FROM "user"`);
-    assert.deepEqual(f.rows("customer", "name", "phone", "email"), [["", "", null]]);
+    assert.deepEqual(f.rows("customer"), []);
   }
 });
 
@@ -1479,10 +1494,32 @@ test("会員が退会すると、その人の取り込んだ予約から、名�
   ];
   assert.deepEqual(marks(), before);
   f.db.exec(`DELETE FROM "user" WHERE "id" = 'u1'`);
-  assert.deepEqual(
-    marks(),
-    before.map(([id, customerId, mark]) => [id, customerId, id === "r1-3" ? mark : null]),
-  );
+  assert.deepEqual(marks(), [
+    ["r1-2", "nobody:t1", null],
+    ["r1-3", "r1-3", 8],
+    ["r1-4", "nobody:t1", null],
+    ["r2-2", "nobody:t2", null],
+  ]);
+});
+
+test("取り込みの回をまとめて取り消した時刻は、お客さんの情報を消しても、回の時刻と同じまま残る（「数字」が、入れ間違いの直しと見分けるため）。1 件ずつ取り消した時刻は、日だけになる", async () => {
+  for (const eraseFirst of [false, true]) {
+    const f = openUses();
+    const hour = (n: number) => span(h(8 + n), h(9 + n));
+    await f.enter([slot(2, hour(2)), slot(3, hour(3))]);
+    const erase = () => f.db.exec(`DELETE FROM "customer"`);
+    if (eraseFirst) erase();
+    const at = new Date("2026-12-24T09:12:34.567Z");
+    assert.ok(await f.bookings.cancel("t1", booked("r1-2"), 0, log(), null, at));
+    await f.undo("bookings");
+    if (!eraseFirst) erase();
+    const [[runAt] = []] = f.rows("importRun", "canceledAt");
+    assert.ok(typeof runAt === "string" && !runAt.endsWith("T15:00:00.000Z"));
+    assert.deepEqual(f.rows("booking", "id", "customerId", "canceledAt"), [
+      ["r1-2", "nobody:t1", "2026-12-23T15:00:00.000Z"],
+      ["r1-3", "nobody:t1", runAt],
+    ]);
+  }
 });
 
 test("前に退会した人の予約に残っていた要約は、マイグレーションで消す。ほかの人の要約と、予約のほかの列は変えない", () => {
@@ -1514,7 +1551,7 @@ test("前に退会した人の予約に残っていた要約は、マイグレ�
   const all = () => db.prepare('SELECT * FROM "booking" ORDER BY "id"').all();
   const before = all();
   assert.equal(before.filter(({ guestMark }) => guestMark === 5).length, 4, "いまは、退会しても残っている");
-  migrate(db, { from: "0021" });
+  migrate(db, { from: "0021", to: "0022" });
   assert.deepEqual(
     all().map((row) => ({ ...row })),
     before.map((row) => ({
@@ -1522,6 +1559,113 @@ test("前に退会した人の予約に残っていた要約は、マイグレ�
       guestMark: String(row["customerId"]).endsWith("退会する人") ? null : row["guestMark"],
     })),
   );
+});
+
+test("前に退会して、名前が空のまま残っている人の予約と申し込みも、マイグレーションで、だれのものか分からなくなる。行数と、ほかの人の行と、ふさがりは変わらない", () => {
+  const db = new DatabaseSync(":memory:");
+  migrate(db, { to: "0026" });
+  const seed = seeder(db);
+  const { insert, book, hold } = seed;
+  for (const id of ["t1", "t2"]) insert("tenant", { id, name: "", slug: id, createdAt: "" });
+  for (const id of ["A", "B", "C", "AB", "Z"])
+    insert("court", {
+      id,
+      tenantId: id === "Z" ? "t2" : "t1",
+      name: id,
+      position: 1,
+      parts: id === "AB" ? '["A","B"]' : null,
+    });
+  const canceledAt = "2026-12-22T03:04:05.006Z";
+  insert("importRun", { id: "r1", tenantId: "t1", createdAt: "", canceledAt, kind: "bookings" });
+  const people = ["退会した人", "退会した取り込みの人", "予約の無い退会した人", "いる人"];
+  for (const id of people) seed.person(id, id === "退会した取り込みの人" ? { importId: "r1" } : {});
+  seed.person("ほかの施設の退会した人", { tenantId: "t2" });
+  const [left = "", imported = "", , stays = ""] = people;
+  const at = (n: number): [number, number] => [h(n), h(n + 1)];
+  for (const [i, who] of [left, imported, stays].entries()) {
+    book(who, ["A"], FRIDAY, at(8 + i), {
+      canceled: ["2026-12-20T18:00:00.000Z", "customer"],
+      status: "canceled",
+      fee: 500,
+    });
+    const undone = book(who, ["A"], FRIDAY, at(8 + i), {
+      canceled: [canceledAt, "staff"],
+      status: "canceled",
+      source: "import",
+    });
+    db.prepare(`UPDATE "booking" SET "importId" = 'r1', "guestMark" = 5 WHERE "id" = ?`).run(undone);
+    book(who, ["A", "B"], FRIDAY, at(11 + i), { status: "noShow", fee: 1000 });
+    book(who, ["C"], FRIDAY, at(11 + i), { price: 4000 });
+  }
+  book("ほかの施設の退会した人", ["Z"], FRIDAY, at(10), { status: "booked" });
+  hold(["B"], FRIDAY, at(20), {
+    entries: [
+      [left, 2],
+      [stays, 1],
+      [imported, 1, { status: "noShow" }],
+    ],
+  });
+  const off: Use = { status: "canceled", canceled: [canceledAt, "staff"] };
+  hold(["B"], FRIDAY, at(21), {
+    canceled: true,
+    entries: [
+      [left, 2, off],
+      [stays, 1, off],
+    ],
+  });
+  putWait(db, hold(["C"], FRIDAY, at(21)), stays);
+  seed.close(["C"], FRIDAY, at(22));
+  db.exec(`UPDATE "booking" SET "teamName" = 'みなと', "memo" = 'ビブス', "showName" = 1, "shareKey" = "id" || '!'`);
+  // 前の版で退会した人は、名前と連絡先だけが空になっている
+  db.exec(`UPDATE "customer" SET "name" = '' WHERE "id" LIKE '%退会した%'`);
+  const all = (table: string, where = "TRUE") =>
+    db
+      .prepare(`SELECT * FROM "${table}" WHERE ${where}`)
+      .all()
+      .map((row) => Object.fromEntries(Object.entries(row).filter(([column]) => column !== "firstUntil")));
+  const mine = `"customerId" = '${stays}'`;
+  const kept = () => [
+    ...["booking", "eventEntry", "eventWait"].map((table) => all(table, mine)),
+    ...["courtUse", "event", "importRun"].map((table) => all(table)),
+    all("customer", `"name" <> ''`),
+    ["booking", "eventEntry"].map((table) => all(table).length),
+  ];
+  const before = kept();
+  const usesBefore = [all("booking"), all("eventEntry")];
+  migrate(db, { from: "0026" });
+  assert.deepEqual(kept(), before);
+  assert.deepEqual(new Set(all("customer").map(({ id }) => id)), new Set(["nobody:t1", "nobody:t2", stays]));
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  assert.deepEqual(
+    db
+      .prepare("PRAGMA integrity_check")
+      .all()
+      .map(({ integrity_check: result }) => result),
+    ["ok"],
+  );
+  const facts = (rows: ReturnType<typeof all>) =>
+    rows.map(({ id, tenantId, startAt, eventId, price, status, cancelFee, canceledBy, people: count, source }) =>
+      JSON.stringify({ id, tenantId, startAt, eventId, price, status, cancelFee, canceledBy, count, source }),
+    );
+  assert.deepEqual([all("booking"), all("eventEntry")].map(facts), usesBefore.map(facts));
+  for (const row of all("booking", `"customerId" <> '${stays}'`)) {
+    const undone = row["importId"] !== null;
+    const isCanceled = row["status"] === "canceled";
+    assert.deepEqual(
+      [
+        row["customerId"],
+        row["teamName"],
+        row["memo"],
+        row["showName"],
+        row["code"],
+        row["shareKey"],
+        row["guestMark"],
+        row["createdAt"],
+      ],
+      [`nobody:${String(row["tenantId"])}`, "", "", 0, row["id"], null, null, row["startAt"]],
+    );
+    assert.equal(row["canceledAt"], undone ? canceledAt : isCanceled ? "2026-12-20T15:00:00.000Z" : null);
+  }
 });
 
 // ---------- イベントだけ ----------

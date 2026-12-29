@@ -54,7 +54,7 @@ ${
   v.using.length
     ? html`<section><h2>使っている最中の予約</h2>
 <ul class="rows">${v.using.map((booking) => row(booking))}</ul>
-<p>この予約は、取り消しません。施設には記録が残り、お名前と連絡先は消します。</p></section>`
+<p>この予約は、取り消しません。施設には、だれのものか分からない形で、記録が残ります。</p></section>`
     : ""
 }
 ${LINES.map((line) => html`<p>${line}</p>`)}

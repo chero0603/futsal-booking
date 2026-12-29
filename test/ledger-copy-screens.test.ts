@@ -309,12 +309,12 @@ test("チーム名を出さない予約の複製は、番号かチーム名が�
   const later = { start: String(h(13)), end: String(h(15)), teamName: "うみかぜ", hideTeam: "1" };
   await press(tab, await book(tab, { ...GUEST, ...later }), "チーム名を出す");
   await expect(path, [[[{ teamName: "やまだ会" }], "山田 太郎・やまだ会・は出ません"]]);
-  // 退会した人の予約は、だれのものか分からない。同じチーム名を入れ直せば、出さない
-  app.db.exec(`UPDATE "customer" SET "name" = '', "phone" = '', "email" = NULL WHERE "phone" = '${PHONE}'`);
+  // 情報を消した人の予約は、だれのものか分からない。チーム名も消えるので、もとの予約とは比べられない
+  app.db.exec(`DELETE FROM "customer" WHERE "phone" = '${PHONE}'`);
   await expect(path, [
-    [[], `・${GUEST.teamName}・は出ません`],
-    [[taro], "・・出ます"],
-    [[taro, { name: "山田 太郎", ...same }], `山田 太郎・${GUEST.teamName}・は出ません`],
+    [[], "・・は出ません"],
+    [[taro], "・・は出ません"],
+    [[taro, { name: "山田 太郎", ...same }], `山田 太郎・${GUEST.teamName}・出ます`],
     [[taro, { name: "山田 太郎", teamName: "やまだ会" }], "山田 太郎・やまだ会・出ます"],
   ]);
 });
@@ -691,12 +691,12 @@ test("休業の「複製する」を押すと、1 週間後の同じ時間・コ
   ]);
 });
 
-test("退会したお客さんの予約を複製すると、名前と連絡先は空のまま開き、入れるまで予約できない", async (t) => {
+test("情報を消したお客さんの予約を複製すると、名前・連絡先・チーム名・メモは空のまま開き、入れるまで予約できない", async (t) => {
   const { app, tab } = await opened(t);
   const path = await book(tab, GUEST);
-  app.db.exec(`UPDATE "customer" SET "name" = '', "phone" = '', "email" = NULL`);
+  app.db.exec('DELETE FROM "customer"');
   const res = await copy(tab, path);
-  assert.deepEqual(customerOf(res), { ...COPIED, name: "", phone: "", email: "", found: "" });
+  assert.deepEqual(customerOf(res), { teamName: "", email: "", memo: "", name: "", phone: "", found: "" });
   const refused = await submit(tab, res, { do: "book" });
   assert.deepEqual([refused.status, Object.keys(screen(refused).errors)], [400, ["phone", "name"]]);
   assert.equal(rows(app, "booking").length, 1);

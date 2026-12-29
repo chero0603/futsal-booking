@@ -115,7 +115,7 @@ const insertEntry = (
       sourceOf(actor.type),
     );
 
-/** スタッフが選んだお客さんの、申し込みの行を入れる文。退会したお客さんと、ほかの施設のお客さんには入れない */
+/** スタッフが選んだお客さんの、申し込みの行を入れる文。情報を消したお客さん（名前が空の行）と、ほかの施設のお客さんには入れない */
 const insertChosen = (
   db: D1Database,
   tenantId: string,

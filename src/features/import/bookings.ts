@@ -188,8 +188,8 @@ const guestsOf = (list: ReturnType<typeof linked>, done: boolean) =>
   );
 
 /**
- * 入っている予約が、送られた内容と同じか。料金は、表に書いてあるときだけ、お客さんは、要約（guestMark）があるときだけ比べる（退会すると、要約も
- * 消える。docs/security-staff.md）。取り消してあれば、違うとする
+ * 入っている予約が、送られた内容と同じか。料金は、表に書いてあるときだけ、お客さんは、要約（guestMark）があるときだけ比べる。お客さんの情報を
+ * 消すと、要約とチーム名とメモも消えるので（docs/security-staff.md）、どれも比べない。取り消してあれば、違うとする
  */
 const isSame = ({ entry }: Use<Entry>, [own]: Own[]) =>
   own !== undefined &&
@@ -198,7 +198,9 @@ const isSame = ({ entry }: Use<Entry>, [own]: Own[]) =>
   +own.endAt === +entry.endAt &&
   own.price === (entry.amount ?? own.price) &&
   (own.guestMark === null || own.guestMark === entry.guestMark) &&
-  (["courtId", "kind", "teamName", "memo"] as const).every((id) => own[id] === entry[id]);
+  own.courtId === entry.courtId &&
+  own.kind === entry.kind &&
+  (own.name === "" || (own.teamName === entry.teamName && own.memo === entry.memo));
 
 /** 入る（入った）予約の、一覧の文 */
 function lineOf(o: OpenedFacility, name: string, v: Period & Pick<Own, "courtId" | "kind" | "price" | "teamName">) {

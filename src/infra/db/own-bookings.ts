@@ -148,12 +148,15 @@ const REMAINING = `(SELECT json_group_array(json_array(${MARKS.map((mark) => `b.
   ${FROM} WHERE ${UPCOMING})`;
 /** 退会で取り消す 1 件。中身は、1 件ずつ取り消すとき（cancelBooking・cancelEntry）と同じ */
 type Canceling = { booking: Own; fee: number; detail: string; mail: Mail | null; opened: Opened | null };
-/** 取り消せる予約で、お客さんが退会していること。会員を消すと、トリガー customer_forget が、お客さんの名前を空にする */
+/**
+ * 取り消せる予約で、お客さんの情報を消してあること。会員を消すと、その人のお客さんの行も消え、予約は、施設に 1 つの、名前の無い行に
+ * 付け替わる（トリガー customer_forget・customer_erase）
+ */
 const LEFT = `${ACTIVE} AND EXISTS (SELECT 1 FROM "customer" p WHERE p."id" = "customerId" AND p."name" = '')`;
 
 /**
  * 会員が、残っている予約をまとめて取り消して退会する（docs/data-retention.md「退会」）。会員の行を消すこと（ログインの記録などは外部キーで、
- * お客さんの行の名前と連絡先はトリガー customer_forget で、一緒に消える）、予約の取り消し（cancels）、それぞれの操作の記録とメール、
+ * お客さんの行はトリガー customer_forget で、一緒に消える）、予約の取り消し（cancels）、それぞれの操作の記録とメール、
  * 空きの知らせまでを、1 つのトランザクションで行う。残っている予約が、会員に見せたもの（seen。使っている最中のものも）から増えるか
  * 減るか変わっているか、利用を停止されているか、確かめたアドレスが email から変わっていれば、何もせず false。確かめることと消すことを
  * 1 つの文で行い、間に予約が入ることも、停止の記録が付いた会員が消えることも、残していないアドレス（opened-turns.ts の link）が離れる

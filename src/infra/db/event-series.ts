@@ -38,7 +38,7 @@ export const eventSeriesStore = (db: D1Database) => ({
 
   /**
    * 回（weeks）を中止したときに、メールが届く人（mailed）と、申し込んでいるのに、アドレスが無くて届かない人（unmailed。calls に出る人）の数。
-   * いくつの回に申し込んでいても 1 人と数える。退会した人は数えない。waits は、待っている人にも知らせるか
+   * いくつの回に申し込んでいても 1 人と数える。情報を消した人は数えない。waits は、待っている人にも知らせるか
    */
   audience: async (tenantId: string, weeks: { id: string; waits: boolean }[]) =>
     (await one(
@@ -52,7 +52,7 @@ export const eventSeriesStore = (db: D1Database) => ({
       audienceRow,
     )) ?? { mailed: 0, unmailed: 0 },
 
-  /** canceledAt に、まとめて中止した回の、メールで知らせられなかった申し込み（退会した人は除く）。回の始まる順 */
+  /** canceledAt に、まとめて中止した回の、メールで知らせられなかった申し込み（情報を消した人は除く）。回の始まる順 */
   calls: (tenantId: string, seriesId: string, canceledAt: Date) =>
     all(
       db

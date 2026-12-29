@@ -8,11 +8,11 @@ import { changed, flag, json, one } from "./rows.ts";
 
 /**
  * 回 i で入ったものが、いまもあるか。取り消した回でも、残したもの（取り込んだ後に直したものなど。imports.ts の KEPT）があれば、ある。
- * 退会して空になった人と、取り消した予約と、中止したイベントは数えない。1 週間分の複製の回は、取り込みではない。1 つ見つけたら止まるので、
+ * 取り消した予約と、中止したイベントは数えない。1 週間分の複製の回は、取り込みではない。1 つ見つけたら止まるので、
  * 何件入れても、読む行は増えない（取り消した予約しか残っていない回だけは、その回の予約をすべて読む。1 回に 500 件まで）
  */
 const HAS_ENTERED = `CASE i."kind"
-  WHEN 'customers' THEN EXISTS (SELECT 1 FROM "customer" WHERE "importId" = i."id" AND "name" <> '')
+  WHEN 'customers' THEN EXISTS (SELECT 1 FROM "customer" WHERE "importId" = i."id")
   WHEN 'bookings' THEN EXISTS (SELECT 1 FROM "booking" WHERE "importId" = i."id" AND "status" <> 'canceled')
   WHEN 'closures' THEN EXISTS (SELECT 1 FROM "courtUse" WHERE ${closuresOf('i."id"')})
   WHEN 'events' THEN EXISTS (SELECT 1 FROM "event" WHERE "importId" = i."id" AND "canceledAt" IS NULL)

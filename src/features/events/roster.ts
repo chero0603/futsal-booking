@@ -1,6 +1,6 @@
 // イベントの名簿（docs/booking.md「イベントの申し込み」）。申し込んだ人を受け付け、申し込みを取り消す
 import { Hono } from "hono";
-import { codeText, customerText, isActive } from "../../domain/booking.ts";
+import { customerCode, customerText, isActive } from "../../domain/booking.ts";
 import { canceledMail } from "../../domain/booking-mail.ts";
 import { yen } from "../../domain/court-rate.ts";
 import { countsText } from "../../domain/entry.ts";
@@ -47,7 +47,7 @@ const rosterOf = (o: OpenedFacility, event: Event, entries: Entry[], now: Date) 
       phone: entry.phone,
       people: countsText(event, o.facility.kinds, entry.counts),
       price: yen(entry.price),
-      code: codeText(entry.code),
+      code: customerCode(entry),
       state: stateOf(entry),
       action: `${path}/visit`,
       visits: visitButtons(entry, now),
@@ -64,7 +64,7 @@ const waitersOf = async (c: C, o: OpenedFacility, event: Event) =>
   }));
 
 /**
- * 中止を、メールで知らせられなかった人（退会した人は除く）。毎週まとめて作ったものなら、一緒に中止したほかの回の分も、1 人 1 行にまとめ、
+ * 中止を、メールで知らせられなかった人（情報を消した人は除く）。毎週まとめて作ったものなら、一緒に中止したほかの回の分も、1 人 1 行にまとめ、
  * 回の日付も書く
  */
 async function callsOf(c: C, o: OpenedFacility, event: Event, entries: Entry[]) {
