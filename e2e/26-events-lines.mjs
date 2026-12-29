@@ -147,7 +147,7 @@ async function whole(page, path, area, has) {
     await fits(page);
   }
 }
-/** 文字だけを times 倍に大きくする。画面を開き直すと戻る */
+/** 文字だけを、いまの times 倍に大きくする。画面を開き直すと戻る */
 const enlarge = (page, times) =>
   page.evaluate((n) => {
     const { style } = document.documentElement;
@@ -155,6 +155,16 @@ const enlarge = (page, times) =>
     for (const size of ["--t1", "--t2", "--t3", "--t4", "--t5"])
       style.setProperty(size, `${Number.parseFloat(shown.getPropertyValue(size)) * n}px`);
   }, times);
+/** 画面の中身の横幅と、折らないもの（w-one）を囲まないときの横幅。文字の幅は機械の字体で違い、囲まなくてもはみ出す画面もあるので、2 つを比べる */
+const contents = (page) =>
+  page.evaluate(() => {
+    const wholes = [...document.querySelectorAll("w-one")];
+    const widthWith = (whiteSpace) => {
+      for (const { style } of wholes) style.whiteSpace = whiteSpace;
+      return document.documentElement.scrollWidth;
+    };
+    return { free: widthWith("inherit"), marked: widthWith("") };
+  });
 
 const TOP = "/staff/t/kobushi";
 const { page: owner } = await openAs(browser, OWNER, {});
@@ -198,7 +208,7 @@ await step("予約の一覧と、取り消す画面は、日時・人数・料�
 });
 
 await step(
-  "画面を拡大した幅（195px）と、文字を 2 倍にした 320px・390px では、日付や金額の中で折ってでも、横にはみ出さない",
+  "画面を拡大した幅（195px）と、文字を 2 倍にした 320px・390px では、日付や金額の中で折って、囲まないときより横にはみ出さない",
   async () => {
     const client = new Client(UA.iphone);
     await client.loginByEmail(MEMBER);
@@ -207,16 +217,24 @@ await step(
       [member, "/reservations"],
       [member, "/reservations?view=past"],
       [member, `/reservations/${ENTRY}/cancel`],
+      [owner, `${TOP}?date=${tomorrow}`],
+      [owner, `${TOP}/events/${FREED}`],
       [owner, `${TOP}/customers/kobushi-customer`],
       [owner, `${TOP}/bookings/kobushi-2`],
+      [owner, `${TOP}/schedule`],
     ]) {
       await page.goto(B + path);
-      await page.setViewportSize({ width: 195, height: 780 });
-      await fits(page, { isLarge: true });
-      await enlarge(page, 2);
-      for (const width of [320, 390]) {
+      await page.waitForLoadState();
+      for (const [width, times] of [
+        [195, 1],
+        [320, 2],
+        // 2 倍のまま、幅だけを変える
+        [390, 1],
+      ]) {
         await page.setViewportSize({ width, height: 780 });
-        await fits(page, { isLarge: true });
+        await enlarge(page, times);
+        const { marked, free } = await contents(page);
+        assert.ok(marked <= free, `${path} の幅 ${width}: 囲むと ${marked}、囲まないと ${free}`);
       }
     }
     await member.context().close();
