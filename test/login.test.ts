@@ -42,6 +42,15 @@ const WRONG = "コードが違います。もう一度入力してください�
 const RECENT =
   "3回間違えていなければ、少し前に送ったコードがまだ使えます。使えないときや、届いていないときは、再送ボタンが押せるようになってからお試しください。";
 
+/** 画面にある画像（LINE・Google のロゴ）の、置き場所と、読み上げる文 */
+const logos = (html: string) =>
+  [...html.matchAll(/<img[^>]* src="([^"]*)"[^>]* alt="([^"]*)"/g)].map(([, src, alt]) => [src, alt]);
+/** 自分のサイトから配り、ボタンの文と重ねて読み上げない */
+const LOGOS = [
+  ["/assets/line.png", ""],
+  ["/assets/google.png", ""],
+];
+
 test("ログイン画面: 設定したログイン方法だけを出す。ログイン中ならマイページへ", async (t) => {
   const res = await startApp(t, {
     config: { termsUrl: "https://example.jp/terms", privacyUrl: "https://example.jp/privacy" },
@@ -55,6 +64,7 @@ test("ログイン画面: 設定したログイン方法だけを出す。ログ
     "/login/google Googleでログイン",
   ]);
   assert.deepEqual(screen(res).values, { email: "" });
+  assert.deepEqual(logos(res.text), LOGOS);
   assert.ok(
     res.text.indexOf("顔・指紋でログイン") > res.text.indexOf("Googleでログイン"),
     "メールアドレスの欄の下に並ぶ",
@@ -70,6 +80,7 @@ test("ログイン画面: 設定したログイン方法だけを出す。ログ
     .browser()
     .get("/login");
   assert.deepEqual([screen(off).actions, screen(off).values], [["/login/google Googleでログイン"], {}]);
+  assert.deepEqual(logos(off.text), LOGOS.slice(1));
   assert.doesNotMatch(off.text, /または|利用規約|プライバシー/);
 
   const { tab } = await signedIn(t);
@@ -846,8 +857,10 @@ test("本人確認: その会員に登録済みで、使える方法だけを出
   addAccount(app, "line");
   addAccount(app, "google");
   addPasskey(app, "p1");
-  assert.deepEqual(await actions(), ["/reauth/line LINEで確認", "/reauth/google Googleで確認", mail]);
+  // LINE・Google のボタンの文は、本人確認でも、ログインと同じ（各社の決まりで、ログインすることが分かる文にする）
+  assert.deepEqual(await actions(), ["/reauth/line LINEでログイン", "/reauth/google Googleでログイン", mail]);
   const res = await tab.get("/reauth");
+  assert.deepEqual(logos(res.text), LOGOS);
   assert.match(res.text, /顔・指紋で確認/);
   assert.match(res.text, /src="\/assets\/passkey\.js\?/);
   assert.equal(screen(res).title, "本人確認");

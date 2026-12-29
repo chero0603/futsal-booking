@@ -34,13 +34,22 @@ test("先頭は変数の定義で、色はそこにだけ書く", () => {
   }
 });
 
-test("いまの色は、白・黒・灰色だけにする", () => {
-  const colors = [...variables.matchAll(/#([0-9a-f]+)\b/gi)].map((m) => m[1] ?? "");
+/** 色の付いた変数を書けるのは、各社が色を決めているボタン（--social-…）だけ */
+const SOCIAL = /--social-[a-z-]+:[^;]*/g;
+
+test("いまの色は、LINE・Google のボタンのほかは、白・黒・灰色だけにする", () => {
+  const colors = [...variables.replace(SOCIAL, "").matchAll(/#([0-9a-f]+)\b/gi)].map((m) => m[1] ?? "");
   assert.ok(colors.length >= 5);
   for (const color of colors) {
     const parts = color.match(color.length === 3 ? /./g : /../g);
     assert.equal(new Set(parts).size, 1, `#${color}`);
   }
+});
+
+test("LINE・Google のボタンの色の変数は、そのボタンの見た目だけで使う", () => {
+  for (const [, selector = "", body = ""] of CSS.slice(end + 1).matchAll(/([^{}]+)\{([^{}]*)\}/g))
+    if (body.includes("var(--social-"))
+      assert.match(selector, /^\s*(\.social[a-z-]*(:[a-z-]+| |\.social[a-z-]*|img)*,?)+$/);
 });
 
 test("文字の大きさ・角丸・余白は、変数で書く", () => {

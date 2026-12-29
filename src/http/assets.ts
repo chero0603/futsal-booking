@@ -1,4 +1,4 @@
-// 配信するファイル（CSS と、自前のブラウザ用 JavaScript）
+// 配信するファイル（CSS と、自前のブラウザ用 JavaScript と、LINE・Google のロゴ）
 import { Hono } from "hono";
 import appScript from "../client/app.client.js";
 import confirmedScript from "../client/confirmed.client.js";
@@ -19,6 +19,8 @@ import scheduleScript from "../client/schedule.client.js";
 import shareScript from "../client/share.client.js";
 import { sha256 } from "../domain/hash.ts";
 import { CUSTOMERS_CSV } from "../domain/import.ts";
+import google from "./logos/google.png";
+import line from "./logos/line.png";
 import { CSS } from "./views/css.ts";
 
 export const assets = new Hono();
@@ -64,6 +66,12 @@ for (const [name, source] of Object.entries(SOURCES)) {
     return c.body(source, 200, { "content-type": `${type}; charset=utf-8`, "cache-control": cache });
   });
 }
+
+/** LINE・Google のボタンのロゴ（views/social.ts）。出どころと使う条件は logos/README.md */
+for (const [name, logo] of Object.entries({ line, google }))
+  assets.get(`/assets/${name}.png`, (c) =>
+    c.body(logo, 200, { "content-type": "image/png", "cache-control": "public, max-age=3600" }),
+  );
 
 /** お客さんの名簿のひな形（src/features/import） */
 assets.get("/assets/customers.csv", (c) => c.body(CUSTOMERS_CSV, 200, { "content-type": "text/csv; charset=utf-8" }));

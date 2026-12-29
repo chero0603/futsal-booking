@@ -1,5 +1,6 @@
 // 画面の見た目。色・角丸・文字の大きさ・余白は、先頭の :root の変数だけで決める（test/css.test.ts が確かめる）。
-// トンマナを当てるまでは白・黒・灰色だけで描き、当てるときは変数を差し替える。色だけで意味を伝えず、誤りは「！」と太い枠で示す。
+// トンマナを当てるまでは白・黒・灰色だけで描き、当てるときは変数を差し替える（LINE・Google のボタンの色は、各社の決まりなので変えない。
+// social-css.ts）。色だけで意味を伝えず、誤りは「！」と太い枠で示す。
 // 時刻・人数・金額は、数と単位のあいだで折らない。短いものは keep（折らない）、長いものは unit（まるごと次の行へ送り、1 行に
 // 入らないときだけ中で折る。リンクの下線は、自分で引き継ぐ）。金額と時刻に word-break:keep-all は使わない（Safari は「8,」「19:」の後ろで折る）
 import { AFTER_CSS } from "./after-css.ts";
@@ -10,6 +11,7 @@ import { RESERVATION_CSS } from "./reservation-css.ts";
 import { SCHEDULE_CSS } from "./schedule-css.ts";
 import { SEARCH_CSS } from "./search-css.ts";
 import { SIGN_CSS } from "./sign-css.ts";
+import { SOCIAL_CSS, SOCIAL_VARIABLES } from "./social-css.ts";
 import { STATS_CSS } from "./stats-css.ts";
 
 export const CSS = `:root{
@@ -19,7 +21,8 @@ export const CSS = `:root{
 --s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:48px;
 --read:560px;--broad:1560px;--tap:48px;--bar:60px;
 --at:0;--len:1;--from:0;--hours:1;--slots:4;
---sheet:0px;--x:calc(50% - 215px);--y:64px
+--sheet:0px;--x:calc(50% - 215px);--y:64px;
+${SOCIAL_VARIABLES}
 }
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
@@ -70,7 +73,7 @@ body:has(.menu){padding-bottom:var(--bar)}
 .stack{display:flex;flex-direction:column;gap:var(--s4);margin:var(--s5) 0}
 .stack>p.hint{margin:calc(var(--s2)*-1) 0 0}
 .btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:var(--tap);padding:var(--s2) var(--s4);border:2px solid var(--ink);border-radius:var(--round);font-family:inherit;font-size:var(--t3);font-weight:700;text-align:center;text-decoration:none;cursor:pointer;background:var(--ink);color:var(--paper)}
-.btn-line,.btn-google,.btn-plain,.btn-small,.btn-danger{background:var(--paper);color:var(--ink)}
+.btn-line,.btn-plain,.btn-small,.btn-danger{background:var(--paper);color:var(--ink)}
 .btn-danger,.btn-danger-outline{border-width:4px}
 .btn-small{width:auto;max-width:100%;font-size:var(--t2);flex:none}
 .btn-small,.btn[data-app]{text-wrap:balance;word-break:auto-phrase}
@@ -198,6 +201,7 @@ ${AFTER_CSS}
 ${ENTRY_CSS}
 ${RESERVATION_CSS}
 ${STATS_CSS}
+${SOCIAL_CSS}
 @media print{
 .head{display:none}
 body{background:var(--paper)}
