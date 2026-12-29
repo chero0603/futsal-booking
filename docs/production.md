@@ -271,10 +271,10 @@ npx wrangler whoami
 D1 を前の状態に戻すと（[Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/)）、その後に消した人の情報も戻ります。次の順で、もう一度消します。4 が終わるまでは、戻った人にもお知らせのメールが届くことがあるので、続けて行います。
 
 1. **自動の削除を止める**: `AUTO_ERASE` を空にして、デプロイします
-2. **いまいる人の番号を控える**: 名前と連絡先は入りません。`kept.sql` ができます
+2. **いまいる人の番号を控える**: `kept.sql` ができます。入るのは、番号と、控えた時刻と、この 30 日にアドレスを変えた会員のいまのアドレスです。名前とほかの連絡先は入りません
 
 ```bash
-npx wrangler d1 execute futsal-booking --remote --command "CREATE TABLE kept AS SELECT 'user' AS type, id FROM user UNION ALL SELECT 'customer', id FROM customer UNION ALL SELECT 'merged', replace(detail, '消えたほうの ID ', '') FROM auditLog WHERE action = 'customer.merge' AND detail IS NOT NULL"
+npx wrangler d1 execute futsal-booking --remote --command "CREATE TABLE kept AS SELECT 'at' AS type, strftime('%Y-%m-%dT%H:%M:%fZ', 'now') AS id UNION ALL SELECT 'user', id FROM user UNION ALL SELECT 'customer', id FROM customer UNION ALL SELECT 'merged', replace(detail, '消えたほうの ID ', '') FROM auditLog WHERE action = 'customer.merge' AND detail IS NOT NULL UNION ALL SELECT 'email', email FROM user WHERE id IN (SELECT targetId FROM auditLog WHERE action IN ('account.change_email', 'member.change_email') AND createdAt > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-30 days'))"
 npx wrangler d1 export futsal-booking --remote --table=kept --output=kept.sql
 ```
 
@@ -284,25 +284,28 @@ npx wrangler d1 export futsal-booking --remote --table=kept --output=kept.sql
 npx wrangler d1 time-travel restore futsal-booking --timestamp=2027-01-01T03:00:00+09:00
 ```
 
-4. **控えに無い人を消す**: 控えを入れて、消す人の一覧を見ます
+4. **控えに無い人を消す**: 控えを入れて、消す人の一覧（表 `gone`）を作り、中身を見ます。控えた後に登録した人は、一覧に入りません
 
 ```bash
 npx wrangler d1 execute futsal-booking --remote --file=kept.sql
-npx wrangler d1 execute futsal-booking --remote --command "SELECT tenantId, id, id IN (SELECT id FROM kept WHERE type = 'merged') AS merged, (SELECT count(*) FROM booking b WHERE b.customerId = c.id AND b.status = 'booked' AND b.startAt > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) + (SELECT count(*) FROM eventEntry n JOIN event e ON e.id = n.eventId WHERE n.customerId = c.id AND n.status = 'booked' AND e.startAt > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) AS coming FROM customer c WHERE name <> '' AND id NOT IN (SELECT id FROM kept WHERE type = 'customer')"
+npx wrangler d1 execute futsal-booking --remote --command "CREATE TABLE gone AS SELECT 'customer' AS type, id, id IN (SELECT id FROM kept WHERE type = 'merged') OR coalesce(email IN (SELECT id FROM kept WHERE type = 'email'), 0) AS merged FROM customer WHERE name <> '' AND createdAt < (SELECT id FROM kept WHERE type = 'at') AND id NOT IN (SELECT id FROM kept WHERE type = 'customer') UNION ALL SELECT 'user', id, 0 FROM user WHERE createdAt < (SELECT id FROM kept WHERE type = 'at') AND id NOT IN (SELECT id FROM kept WHERE type = 'user')"
+npx wrangler d1 execute futsal-booking --remote --command "SELECT c.tenantId, g.id, g.merged, (SELECT count(*) FROM booking b WHERE b.customerId = g.id AND b.status = 'booked' AND b.startAt > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) + (SELECT count(*) FROM eventEntry n JOIN event e ON e.id = n.eventId WHERE n.customerId = g.id AND n.status = 'booked' AND e.startAt > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) AS coming FROM gone g JOIN customer c ON c.id = g.id WHERE g.type = 'customer'"
 ```
 
-   - `merged` が 1 の人は、スタッフが 1 人にまとめて消えた人です。消さずに、施設に、もう一度まとめてもらいます。会員がアドレスを変えて 1 人にまとまった人は、記録からは分けられず、0 になります
-   - `coming` が 1 以上の人は、退会のときに、これからの予約を取り消しています。施設に、台帳で取り消してもらってから進みます（取り消さずに消すと、だれのものか分からない予約が残る）
-   - まちがって消した人を戻すために戻したのなら、その人の番号を、`kept` に足してから進みます（足さないと、もう一度消える）
+   - `merged` が 1 の人は、1 人にまとまって消えた人なので、下の文でも消えません。スタッフがまとめた人は、施設に、もう一度まとめてもらいます。会員がアドレスを変えてまとまった人は、会員がもう一度アドレスを変えると、まとまります。どちらも、これからの予約（`coming`）は取り消しません
+   - `merged` が 0 で、`coming` が 1 以上の人は、退会のときに、これからの予約を取り消しています。施設に、台帳で取り消してもらいます（取り消さずに消すと、だれのものか分からない予約が残る）。戻した後に本人が入れた予約なら、取り消さずに、その人を `gone` から外します
+   - まちがって消した人を戻すために戻したのなら、その人を `gone` から外します（外さないと、もう一度消える）。会員なら、会員の番号（`type` が `user`）と、お客さんの番号の両方です
+   - 外す文は、`DELETE FROM gone WHERE id = '<番号>'` です。消す直前に、上の一覧をもう一度見て、`merged` が 0 の人の `coming` が、すべて 0 なのを確かめます
 
 ```bash
-npx wrangler d1 execute futsal-booking --remote --command "DELETE FROM customer WHERE name <> '' AND id NOT IN (SELECT id FROM kept)"
-npx wrangler d1 execute futsal-booking --remote --command "DELETE FROM user WHERE id NOT IN (SELECT id FROM kept)"
+npx wrangler d1 execute futsal-booking --remote --command "DELETE FROM customer WHERE id IN (SELECT id FROM gone WHERE type = 'customer' AND merged = 0)"
+npx wrangler d1 execute futsal-booking --remote --command "DELETE FROM user WHERE id IN (SELECT id FROM gone WHERE type = 'user')"
 ```
 
-5. **片付ける**: 控えた番号の一覧を、D1 とこの PC から消します。`AUTO_ERASE` を `count` にしてデプロイし、次の朝の人数を見てから、元の値に戻します。終わったら、「7. ログアウトする」を行います
+5. **片付ける**: 控えた番号の一覧を、D1 とこの PC から消します。戻した時点より後に外したスタッフと、停止した管理者・施設・会員も元に戻っているので、もう一度、外すか停止します。`AUTO_ERASE` を `count` にしてデプロイし、次の朝の人数を見てから、元の値に戻します。終わったら、「7. ログアウトする」を行います
 
 ```bash
 npx wrangler d1 execute futsal-booking --remote --command "DROP TABLE kept"
+npx wrangler d1 execute futsal-booking --remote --command "DROP TABLE gone"
 rm kept.sql
 ```

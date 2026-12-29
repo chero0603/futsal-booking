@@ -11,7 +11,7 @@ import { eraseLine, noticeLine } from "../src/domain/retention.ts";
 import { eraseCustomers } from "../src/infra/db/retention.ts";
 import { booking, facilityDb, h, log, noMail, STAFF } from "./booking.ts";
 import { seeder } from "./stats.ts";
-import { putCustomer, putWait } from "./twins.ts";
+import { putCustomer, putEntry, putWait } from "./twins.ts";
 
 /** 毎晩の処理の日と、その 6 か月前の日（この日の 0 時より前を最後に、使われていない人を消す） */
 const TODAY = "2026-12-30";
@@ -198,6 +198,8 @@ test("境目は、6 か月前の日の、日本時間の 0 時。最後の利用
     前の日の回を待っていた: (id: string) => putWait(f.db, f.hold(["C"], BEFORE, [h(22), h(23, 59)]), f.old(id)),
     ちょうど0時までの回を待っていた: (id: string) =>
       putWait(f.db, f.hold(["C"], BEFORE, [h(23, 59), h(24)]), f.old(id)),
+    前の日の回の待ちが消えた: (id: string) => f.old(id, { waitedUntil: "2026-06-29T14:59:59.999Z" }),
+    ちょうど0時までの回の待ちが消えた: (id: string) => f.old(id, { waitedUntil: "2026-06-29T15:00:00.000Z" }),
     前の日に登録した: (id: string) => f.old(id, { createdAt: "2026-06-29T14:59:59.999Z" }),
     ちょうど0時に登録した: (id: string) => f.old(id, { createdAt: "2026-06-29T15:00:00.000Z" }),
     期限が前の日: (id: string) => f.old(id, { memberUntil: BEFORE }),
@@ -211,6 +213,7 @@ test("境目は、6 か月前の日の、日本時間の 0 時。最後の利用
     "前の日に終わった",
     "前の日のイベント",
     "前の日の回を待っていた",
+    "前の日の回の待ちが消えた",
     "前の日に登録した",
     "期限が前の日",
     "前の日に直した",
@@ -249,6 +252,51 @@ test("いくつもの日があれば、いちばん遅い日から数える。�
   assert.deepEqual(f.ids(), people.slice(1));
   await f.sweep("2027-02-02");
   assert.deepEqual(f.ids(), []);
+});
+
+test("キャンセル待ちが消えても（やめた・申し込んだ・イベントが中止になった）、そのイベントが終わった日から 6 か月は、消えない", async () => {
+  /** 待っていた 1 件が、どう消えたか */
+  const ends: Record<string, (f: Facility, eventId: string, id: string) => unknown> = {
+    やめた: (f, eventId, id) =>
+      f.waits.stop(eventId, { userId: null, email: `${id}@example.jp` }, { type: "guest", id: "", device: "" }),
+    申し込んで取り消した: (f, eventId, id) => {
+      putEntry(f.db, eventId, id);
+      f.db.exec(`DELETE FROM "eventEntry"`);
+    },
+    中止になった: (f, eventId) => f.db.prepare(`DELETE FROM "eventWait" WHERE "eventId" = ?`).run(eventId),
+  };
+  for (const [why, end] of Object.entries(ends)) {
+    const f = facility();
+    const day = "2026-11-02";
+    f.old("a", { email: "a@example.jp", emailUsed: 1 });
+    // 先に終わるイベントの待ちが後で消えても、遅いほうの日を残す
+    const events = [f.hold(["C"], day, at(10)), f.hold(["C"], "2026-08-01", at(10))];
+    for (const eventId of events) putWait(f.db, eventId, "a");
+    for (const eventId of events) await end(f, eventId, "a");
+    assert.deepEqual(f.rows("eventWait"), [], why);
+    await f.sweep("2027-05-02");
+    assert.deepEqual(f.ids(), ["a"], why);
+    await f.sweep("2027-05-03");
+    assert.deepEqual(f.ids(), [], why);
+  }
+});
+
+test("2 人をまとめると、消えたキャンセル待ちの日も、遅いほうを引き継ぐ", async () => {
+  for (const [kept, gone] of [
+    ["2026-09-01", "2026-11-02"],
+    ["2026-11-02", ""],
+  ]) {
+    const f = facility();
+    const until = (day = "") => day && on(day);
+    f.old("a", { phone: "09000000001", waitedUntil: until(kept) });
+    f.old("b", { phone: "09000000001", waitedUntil: until(gone) });
+    const [a, b] = await f.customers.pair("t1", "a", "b");
+    assert.ok(a && b);
+    const picks = { name: "1", phone: "1", email: "1", memberUntil: "1", note: "both" };
+    const merged = mergedBy([a, b], picks) ?? assert.fail("まとめられない");
+    assert.equal(await f.customers.merge("t1", merged, STAFF, new Date(on("2026-08-02"))), true);
+    assert.deepEqual(f.rows("customer", "waitedUntil"), [[on("2026-11-02")]]);
+  }
 });
 
 test("2 人をまとめると、登録した日は新しいほうになり、そこから数え直す", async () => {
@@ -297,6 +345,7 @@ function crowd(f: Facility, rnd: (n: number) => number) {
     const id = f.old(`人 ${i}`, {
       createdAt: rnd(3) ? LONG_AGO : on(day(), rnd(24)),
       memberUntil: rnd(4) ? null : day(),
+      waitedUntil: rnd(6) ? "" : on(day(), rnd(24)),
       email: rnd(3) ? email : null,
       emailUsed: rnd(2),
       userId: isMember && !rnd(2) ? `u${i}` : null,
@@ -336,10 +385,11 @@ function expected({ rows }: Facility, day: string) {
     ),
     ...rows("auditLog", "targetId", "createdAt", "targetType").filter(([, , type]) => type === "customer"),
   ];
-  return rows("customer", "id", "name", "createdAt", "memberUntil", "userId", "email", "emailUsed")
-    .filter(([id, name, createdAt, memberUntil, userId, email, isUsed]) => {
+  return rows("customer", "id", "name", "createdAt", "memberUntil", "userId", "email", "emailUsed", "waitedUntil")
+    .filter(([id, name, createdAt, memberUntil, userId, email, isUsed, waitedUntil]) => {
       if (name === "" || userId || (isUsed && members.get(email))) return false;
-      const days = [createdAt, ...uses.filter(([who]) => who === id).map(([, when]) => when)].map((when) =>
+      const waited = waitedUntil ? [waitedUntil] : [];
+      const days = [createdAt, ...waited, ...uses.filter(([who]) => who === id).map(([, when]) => when)].map((when) =>
         dateOf(new Date(String(when))),
       );
       return [...days, String(memberUntil ?? "")].every((last) => last < day);
@@ -531,7 +581,7 @@ test("2 つ同時に動いても、続けて動いても、消えるのは同じ
   );
 });
 
-test("途中で失敗したら、そこまでに消した人数を知らせてから誤りにし、次の日に、残りから続ける。消しかけの人は残らない", async () => {
+test("途中で失敗しても、残りの人を続けて消し、消した人数を知らせてから誤りにする。失敗した分は、次の日にやり直す。消しかけの人は残らない", async () => {
   const f = facility();
   for (let i = 0; i < 60; i++)
     f.book(f.old(`人 ${String(i).padStart(2, "0")}`), ["A"], addDays("2026-01-01", i), at(10));
@@ -540,9 +590,10 @@ test("途中で失敗したら、そこまでに消した人数を知らせて�
     if (sql.startsWith("DELETE FROM") && ++count === 2) throw new Error("D1");
   };
   await assert.rejects(f.sweep(), /D1/);
-  assert.deepEqual(f.events, [{ event: "customer.erased", people: 25 }]);
-  assert.equal(f.ids()[0], "人 25");
-  assert.equal(f.rows("booking", "customerId").filter(([id]) => id === "nobody:t1").length, 25);
+  // 失敗したのは 2 つめの文（25 人）だけで、3 つめの文は続ける
+  assert.deepEqual(f.events, [{ event: "customer.erased", people: 35 }]);
+  assert.deepEqual([f.ids()[0], f.ids().at(-1), f.ids().length], ["人 25", "人 49", 25]);
+  assert.equal(f.rows("booking", "customerId").filter(([id]) => id === "nobody:t1").length, 35);
   await f.sweep(addDays(TODAY, 1));
   assert.deepEqual(f.ids(), []);
   // はじめの文で失敗したら、だれも消えず、人数も知らせない
@@ -551,4 +602,21 @@ test("途中で失敗したら、そこまでに消した人数を知らせて�
   f.db.exec(`CREATE TRIGGER "broken" BEFORE DELETE ON "customer" BEGIN SELECT RAISE(ABORT, '障害'); END`);
   await assert.rejects(f.sweep(), /障害/);
   assert.deepEqual([f.ids(), f.events], [["a"], []]);
+});
+
+test("いつも消せない人が、登録のいちばん古い人でも、ほかの人は、毎晩、消えていく", async () => {
+  const f = facility();
+  f.old("消せない人", { createdAt: "2024-01-01T00:00:00.000Z" });
+  // 1 人で 1 つの文になる、予約の多い人
+  f.db.exec("BEGIN");
+  for (let i = 0; i < 501; i++) f.book("消せない人", ["A"], addDays("2024-01-01", i), at(10), { status: "canceled" });
+  f.db.exec("COMMIT");
+  for (let i = 0; i < 230; i++) f.old(`人 ${i}`);
+  f.db.exec(
+    `CREATE TRIGGER "broken" BEFORE DELETE ON "customer" WHEN old."id" = '消せない人' BEGIN SELECT RAISE(ABORT, '障害'); END`,
+  );
+  await assert.rejects(f.sweep(), /障害/);
+  assert.equal(f.ids().length, 1 + 31);
+  await assert.rejects(f.sweep(addDays(TODAY, 1)), /障害/);
+  assert.deepEqual(f.ids(), ["消せない人"]);
 });

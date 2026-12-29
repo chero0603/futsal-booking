@@ -9,12 +9,14 @@ import { all, count } from "./rows.ts";
 /**
  * 情報を消すお客さん（"customer"）の条件。会員のもの（OWNER）と、だれでもない行（名前が空）は入れない。残す期間は、最後の利用（取り消した
  * ものと、来なかったものも。これからのものも、ここで残る）・登録した日・メンバーの期限の日・スタッフが連絡先か期限かメモを直した日（操作の
- * 記録で分かる。本人がネットで電話番号を足した日も入る）の、いちばん遅い日から数える。until と day は、境目（EraseLine）を引く引数。
+ * 記録で分かる。本人がネットで電話番号を足した日も入る）の、いちばん遅い日から数える。待ちの行は、やめたり中止になったりすると消えるので、
+ * その分は "waitedUntil"（0028_waited_until.sql）で見る。until と day は、境目（EraseLine）を引く引数。
  * 予約と申し込みは、新しいものから見て、見つかったら読むのをやめる。w."tenantId" の + は、その人のキャンセル待ちだけを引かせるため（無いと、
  * 施設の全員の分を、1 人ごとに読む）
  */
 export const erasable = (until: string, day: string) =>
-  `"name" <> '' AND "createdAt" < ${until} AND coalesce("memberUntil", '') < ${day} AND ${OWNER} IS NULL
+  `"name" <> '' AND "createdAt" < ${until} AND "waitedUntil" < ${until} AND coalesce("memberUntil", '') < ${day}
+  AND ${OWNER} IS NULL
   AND (SELECT 1 FROM "booking" b
     WHERE b."customerId" = "customer"."id" AND b."tenantId" = "customer"."tenantId" AND b."endAt" >= ${until}
     ORDER BY b."createdAt" DESC LIMIT 1) IS NULL
@@ -30,8 +32,8 @@ const ERASABLE = erasable("?1", "?2");
 /**
  * 期限を過ぎたお客さんの情報を、登録の古い順に、1 晩の上限（ERASED）まで消す。mode が count なら、数えるだけで、何も消さない。診断ログに残すのは
  * 人数だけ（いなければ、何も残さない）。消す文でも、同じ条件をもう一度確かめるので、選んだ後に予約が入った人と会員になった人は消えず、二重に
- * 動いても、消えるのは同じ人だけ。残す予約の始末は、トリガー customer_erase（0026_erase_customer.sql）が行う。途中で失敗しても、そこまでに
- * 消した人数を残してから投げる（残りは、次の日に選び直す）
+ * 動いても、消えるのは同じ人だけ。残す予約の始末は、トリガー customer_erase（0026_erase_customer.sql）が行う。1 つの文が失敗しても、続きの
+ * 人を消し、消した人数を残してから、はじめの失敗を投げる（いつも消せない人が 1 人いるだけで、ほかの人が、ずっと残らないように）
  */
 export async function eraseCustomers(db: D1Database, mode: "count" | "on", { until, day }: EraseLine, emit: Emit) {
   const line = [until.toISOString(), day];
@@ -55,19 +57,22 @@ export async function eraseCustomers(db: D1Database, mode: "count" | "on", { unt
     z.object({ id: z.string(), uses: z.number() }),
   );
   let [people, rows] = [0, 0];
-  try {
-    for (const ids of eraseSteps(found)) {
-      if (rows > ERASED.rows) break;
+  const failures: unknown[] = [];
+  for (const ids of eraseSteps(found)) {
+    if (rows > ERASED.rows) break;
+    try {
       const { results, meta } = await db
         .prepare(`DELETE FROM "customer" WHERE "id" IN (SELECT "value" FROM json_each(?3)) AND ${ERASABLE} RETURNING 1`)
         .bind(...line, JSON.stringify(ids))
         .run();
       people += results.length;
       rows += meta.rows_written;
+    } catch (error) {
+      failures.push(error);
     }
-  } finally {
-    if (people) emit({ event: "customer.erased", people });
   }
+  if (people) emit({ event: "customer.erased", people });
+  if (failures.length) throw failures[0];
 }
 
 /**
