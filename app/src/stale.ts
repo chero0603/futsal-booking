@@ -187,8 +187,9 @@ function met(tab: Tab, { who: marks, startedAt, isLoggingIn }: Shown) {
   const who = marks ?? UNKNOWN;
   // 前に求めた画面が、後から届くことがある。スマホの時計が戻ると、どちらが先か比べられないので、後から届いた方にする
   const isNews = (at: number) => startedAt >= at || at > Date.now();
-  if (who.length && isNews(user.metAt)) Object.assign(user, { who, metAt: startedAt });
-  if (isNews(user.at)) Object.assign(user, { isIn: who.length > 0, at: startedAt });
+  const isLatest = isNews(user.at);
+  if (who.length && (isLatest || isNews(user.metAt))) Object.assign(user, { who, metAt: startedAt });
+  if (isLatest) Object.assign(user, { isIn: who.length > 0, at: startedAt });
   const owner = learned(ownerOf(who), user.who);
   for (const t of tabs.keys()) {
     Object.assign(t, { who: learned(t.who, user.who), owners: t.owners.map((o) => learned(o, user.who)) });
@@ -292,11 +293,13 @@ export function keepFresh(tab: Tab, { isSeen, reload, discard, restart, hide, ..
       const isRefused = isAnswer && sending?.isLeaving === true && isSame(tab.sentBy, who);
       met(tab, { ...page, isLoggingIn: null });
       hearOthers();
-      // いまの人の画面と、だれのものでもない画面は残し、戻る先だけを隠す。前の人の画面が、後から届いたのなら、読み終わるのを待たずに見せない
-      if (who.length && !isUser(who)) guard(isRefused);
-      else cover(isClean(tab) ? null : "back");
-      // 捨てたタブに、送ったものの返事は、もう届かない
-      return isRefused || (who.length && !tab.owners.length) ? null : sending;
+      // いまの人の画面と、だれのものでもない画面は残し、戻る先だけを隠す。前の人の画面が、後から届いたのなら、読み終わるのを待たずに見せない。
+      // 捨てて開き直すのは、読み終わって、開き直すアドレスが分かってから（arrived）。送った結果の画面は、送る前の画面を開き直すので、すぐに捨てる
+      if (!who.length || isUser(who)) cover(isClean(tab) ? null : "back");
+      else if (isAnswer) guard(isRefused);
+      else cover("page");
+      // 前の人が送ったものを、いまの人が終えたことにしない
+      return isRefused || (who.length && !isSame(ownerOf(who), user.who)) ? null : sending;
     },
     /**
      * 画面が開いた。sending は、その前に送って、まだ済んでいなかったもの。本人でなくなるものを送っても、断られて、本人のままのことがある

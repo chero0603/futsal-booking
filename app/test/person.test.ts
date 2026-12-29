@@ -508,6 +508,16 @@ test("スマホの時計が戻って、前の画面を求めた時刻がいま�
   assert.deepEqual(both(phone), { did: [[], []], hidden: ["back", "page"] });
 });
 
+test("スマホの時計が戻り、前の画面を求めた時刻の直前に求めた別の人の画面が、その時刻の後に届いても、使う人が替わったと分かる", async () => {
+  mock.timers.enable({ apis: ["Date"], now: clock + 1_000_000 });
+  const phone = await using(A);
+  mock.timers.setTime(clock - 300_000);
+  await phone.mypage.show(NOBODY, LOGIN, clock - 300_000);
+  mock.timers.setTime(clock + 1);
+  phone.mypage.pass(B, clock - 1);
+  assert.deepEqual([phone.booked.did, phone.mypage.hidden()], [["discard"], "back"]);
+});
+
 test("別の人がログインした画面が読み終わる前に、ほかのタブで、そのログインも切れたと分かっても、前の人の画面へ戻る履歴は残らない。その人がログインし直したら、戻る履歴ごと捨てる", async () => {
   // A のログインが切れた。B は「マイページ」でログインを送り、結果が出る前に「予約」へ移る
   const { mypage, booked } = await expired(A);
@@ -542,34 +552,45 @@ test("ログインが切れたことは、開いた画面が読み終わらな�
   }
 });
 
-test("使う人が替わったか、ログインが切れたと分かった後に、前の人の画面が届いたら、読み終わるのを待たずに見せない。いま使っている人の画面は、読み終わる前でも見せる", async () => {
-  for (const [next, isSeen, did, hidden] of [
-    [B, true, ["discard"], null],
-    [B, false, ["discard"], null],
-    [NOBODY, true, ["discard"], null],
-    [NOBODY, false, [], "page"],
-    [A, true, [], null],
+test("使う人が替わったか、ログインが切れたと分かった後に、前の人の画面が届いたら、読み終わるのを待たずに隠す。捨てるのは、読み終わってから（押した先を開き直せるように）。いま使っている人の画面は、読み終わる前でも見せる", async () => {
+  for (const [next, isSeen, before, did, hidden] of [
+    [B, true, "page", ["discard"], null],
+    [B, false, "page", ["discard"], null],
+    // A がアドレスを変えた後に、前のアドレスを使う人
+    [["会員 B", "a@"], true, "page", ["discard"], null],
+    [NOBODY, true, "page", ["discard"], null],
+    [NOBODY, false, "page", [], "page"],
+    [A, true, null, [], null],
   ] as const) {
     const [mypage, late] = [openTab({ isSeen: true }), openTab({ isSeen })];
     await mypage.show(A);
     const asked = later();
     await mypage.show([...next], next === NOBODY ? LOGIN : OTHER);
     late.pass(A, asked);
+    assert.deepEqual([late.did, late.hidden()], [[], before], `${next.join()} ${isSeen}`);
+    await late.show(A, OTHER, asked);
     assert.deepEqual([late.did, late.hidden()], [did, hidden], `${next.join()} ${isSeen}`);
   }
 });
 
-test("別の人が使った後に、その人のログインも切れてから、その前の人の画面が届いたら、打ったものの返事でも、すぐに捨てる", async () => {
-  const [mypage, late] = [openTab({ isSeen: false }), openTab({ isSeen: true })];
-  await late.show(A);
-  const asked = later();
-  late.send();
-  await mypage.show(B);
-  assert.deepEqual(late.did, ["discard"]);
-  late.send();
-  await mypage.show(NOBODY, LOGIN);
-  late.pass(A, asked);
-  assert.deepEqual(late.did, ["discard", "discard"]);
+test("別の人が使った後に、その人のログインも切れてから、その前の人の画面が届いたら、送ったものの返事でも、すぐに隠して捨てる", async () => {
+  for (const isAnswer of [false, true]) {
+    const [mypage, late] = [openTab({ isSeen: false }), openTab({ isSeen: true })];
+    await late.show(A);
+    const asked = later();
+    late.send();
+    await mypage.show(B);
+    assert.deepEqual(late.did, ["discard"]);
+    late.send();
+    await mypage.show(NOBODY, LOGIN);
+    if (isAnswer) late.refuse(false, A, asked);
+    else {
+      late.pass(A, asked);
+      assert.equal(late.hidden(), "page");
+      await late.show(A, OTHER, asked);
+    }
+    assert.deepEqual(late.did, ["discard", "discard"]);
+  }
 });
 
 test("退会を断られた画面が、ログインが切れたと分かった後に出たら、見せたままにしない", async () => {
@@ -582,26 +603,72 @@ test("退会を断られた画面が、ログインが切れたと分かった�
   assert.deepEqual(mypage.did, ["discard"]);
 });
 
-test("登録なしの人が「別のアドレスにする」で別の人を確かめた画面が、その確認も切れたと分かった後に出たら、画面は残して、前の人の画面へは戻さない", async () => {
-  const { mypage, booked } = await using(GUEST);
-  await mypage.show(GUEST, LOGIN);
-  mypage.send();
-  const asked = later();
-  await booked.show(NOBODY, LOGIN);
-  mypage.pass(B, asked);
-  assert.deepEqual([mypage.did, mypage.hidden()], [[], "back"]);
+test("登録なしの人が「別のアドレスにする」で別の人を確かめた画面が、その確認も切れたと分かった後に出たら、読み終わるまで隠して捨てる。入力の誤りの画面なら残して、前の人の画面へは戻さない", async () => {
+  for (const isAnswer of [false, true]) {
+    const { mypage, booked } = await using(GUEST);
+    await mypage.show(GUEST, LOGIN);
+    mypage.send();
+    const asked = later();
+    await booked.show(NOBODY, LOGIN);
+    if (isAnswer) {
+      mypage.refuse(false, B, asked);
+      assert.deepEqual([mypage.did, mypage.hidden()], [[], "back"]);
+    } else {
+      mypage.pass(B, asked);
+      assert.deepEqual([mypage.did, mypage.hidden()], [[], "page"]);
+      await mypage.show(B, OTHER, asked);
+      assert.deepEqual([mypage.did, mypage.hidden()], [["discard"], null]);
+    }
+  }
 });
 
 test("前の人の画面が後から届いて捨てたら、その前に送ったものは、いまの人が終えたことにしない", async () => {
-  const [mypage, late] = [openTab({ isSeen: true }), openTab({ isSeen: false })];
-  await late.show(NOBODY, LOGIN);
-  late.send();
+  for (const [next, isAnswer] of [
+    [B, false],
+    [B, true],
+    [["会員 B", "a@"], true],
+  ] as const) {
+    const [mypage, late] = [openTab({ isSeen: true }), openTab({ isSeen: false })];
+    await late.show(NOBODY, LOGIN);
+    late.send();
+    const asked = later();
+    await mypage.show([...next]);
+    // 送った結果の画面は、開いたと知らせてこない
+    if (isAnswer) late.refuse(false, A, asked);
+    else await late.show(A, OTHER, asked);
+    assert.deepEqual(late.did, ["discard"]);
+    await late.show([...next]);
+    await mypage.look();
+    assert.deepEqual(mypage.did, []);
+  }
+});
+
+test("送った結果の画面が、ログインが切れたと分かった後に届いても、本人が送ったものなので、ログインし直したら、ほかのタブを読み直す", async () => {
+  const { mypage, booked } = await using(A);
+  const search = openTab();
+  await search.show(A);
+  mypage.send();
   const asked = later();
-  await mypage.show(B);
-  late.pass(A, asked);
-  assert.deepEqual(late.did, ["discard"]);
-  await late.show(B);
-  await mypage.look();
+  await mypage.leave();
+  await booked.show(NOBODY, LOGIN);
+  mypage.pass(A, asked);
+  await mypage.show(A, OTHER, asked);
+  await booked.show(A);
+  await search.look();
+  assert.deepEqual([search.did, search.hidden()], [["reload"], null]);
+});
+
+test("だれも本人を確かめていないときに送り、だれのものでもない画面が出たら、ほかのタブは、次に開いたときに読み直す。誤りの画面で直している間は、ほかのタブで終わっても、読み直さない", async () => {
+  const { mypage, booked } = await using(NOBODY);
+  mypage.send();
+  await mypage.show(NOBODY);
+  await booked.look();
+  assert.deepEqual(both({ mypage, booked }), { did: [[], ["reload"]], hidden: [null, null] });
+  mypage.send();
+  mypage.refuse(false, NOBODY);
+  booked.send();
+  await booked.show(NOBODY);
+  await mypage.returned();
   assert.deepEqual(mypage.did, []);
 });
 
