@@ -59,7 +59,7 @@ export async function render(
 ) {
   const app = inApp(c);
   // アプリでは共通のメニューを出さないので、ここで読む。フォームの無い画面を開いたときも、ログインの期限を延ばし、本人確認の前のログインを終わらせる
-  if (app) await getSession(c);
+  const s = app ? await getSession(c) : null;
   // アプリは、知らせてきた画面を、アドレスだけで開き直すことがある（送った後の画面は、送り直さないと開けない）
   const isAnswer = app && c.req.method !== "GET";
   const uses = { ...opts, app, opened: app && !isAnswer };
@@ -77,6 +77,8 @@ export async function render(
       scripts: await Promise.all(used.flatMap(({ files }) => files.map((file) => assetUrl(`${file}.js`)))),
       turnstile: opts.turnstile,
       who: app ? await appMarks(c) : undefined,
+      // 受け取れるのは、ログイン中の会員だけ
+      isPushOn: app && !s ? false : c.get("isPushOn"),
       isAnswer,
     }),
     opts.status ?? 200,

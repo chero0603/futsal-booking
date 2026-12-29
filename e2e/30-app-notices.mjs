@@ -1,11 +1,11 @@
 // e2e の項目: アプリで開いた画面の知らせ。開いた画面と、送った後の画面がだれのものか。通知を受け取るボタンを押した後に、ほかの画面へ移ったときと、
-// リンクで移る途中か、画面が開く途中で番号が届いたとき。使う人が替わったので見せ直した画面を、アプリが開き直したとき。scripts/e2e.mjs が順に読む。
-// アプリの側の動きは app/test/bridge.test.ts・person.test.ts、使う人が替わったときに見せ直す画面のすべては test/switched-once.test.ts
+// リンクで移る途中か、画面が開く途中で番号が届いたとき。Android のアプリに頼む現在地。使う人が替わったので見せ直した画面を、アプリが開き直したとき。scripts/e2e.mjs が順に読む。
+// アプリの側の動きは app/test/bridge.test.ts・location.test.ts・person.test.ts、使う人が替わったときに見せ直す画面のすべては test/switched-once.test.ts
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
-import { pushReply, readMessage } from "../app/src/bridge.ts";
+import { askLocation, locationReply, pushReply, readMessage } from "../app/src/bridge.ts";
 import { openApp } from "./browser.mjs";
-import { PHONE, press } from "./facility.mjs";
+import { PHONE, press, textOf } from "./facility.mjs";
 import { B, q, userId } from "./harness.mjs";
 import { Client, step, UA, unexpected } from "./helpers.mjs";
 
@@ -44,12 +44,46 @@ await step(
     const startedAt = await requestedAt();
     assert.deepEqual(told, [
       { type: "sent", isLeaving: false },
-      // だれも本人を確かめていないので、使っている人の印は空
-      { type: "who", who: "", isAnswer: true, startedAt: answeredAt },
-      { type: "who", who: "", isAnswer: false, startedAt },
+      // だれも本人を確かめていないので、使っている人の印は空で、このスマホで通知を受け取ってもいない（push）
+      { type: "who", who: "", isAnswer: true, startedAt: answeredAt, push: false },
+      { type: "who", who: "", isAnswer: false, startedAt, push: false },
       { type: "opened", url: `${B}/help/recovery`, startedAt, who: "" },
     ]);
     await guest.context().close();
+  },
+);
+
+await step(
+  "Android のアプリでは、「いまいる場所」を押したときだけ、画面のブラウザの代わりに、アプリに現在地を頼む。近くの施設が出て、許可されないか、分からなければ、同じ画面に理由が出る",
+  async () => {
+    const android = await openApp(browser, { ...PHONE, userAgent: UA.app }, told);
+    await android.addInitScript(askLocation(B));
+    const asks = () => told.filter(({ type }) => type === "locate").length;
+    const here = android.getByRole("button", { name: "いまいる場所" });
+    told.length = 0;
+    await android.goto(`${B}/place`);
+    // 押さずに、画面のスクリプトが聞いても、頼まない
+    await android.evaluate(() => navigator.geolocation.getCurrentPosition(console.log, () => {}));
+    await here.evaluate((button) => button.click());
+    assert.equal(asks(), 0);
+    const why = android.locator(".locate [role=alert]");
+    assert.match(await textOf(why), /^位置情報の利用が、許可されていません。/);
+    for (const [answer, reason] of [
+      ["denied", /^位置情報の利用が、許可されていません。/],
+      ["unknown", /^現在地が分かりませんでした。/],
+    ]) {
+      told.length = 0;
+      await here.tap();
+      await android.getByRole("button", { name: "調べています…" }).waitFor();
+      assert.equal(asks(), 1);
+      await android.evaluate(locationReply(B, answer));
+      assert.match(await textOf(why), reason);
+    }
+    await here.tap();
+    await android.evaluate(locationReply(B, { latitude: 35.66, longitude: 139.81 }));
+    await android.waitForURL(`${B}/`);
+    await android.getByText("いまいる場所の近く").waitFor();
+    await android.context().close();
   },
 );
 

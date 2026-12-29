@@ -3,9 +3,10 @@
 {
   const tell = (message) => globalThis.ReactNativeWebView?.postMessage(JSON.stringify(message));
   // 使っている人の印（src/http/opened-by.ts の appMarks）と、フォームを送った結果の画面か（isAnswer）。開いた画面の知らせは、画面を読み終わって
-  // から送るので、その前にほかの画面へ進んでも分かるように、先に知らせる
-  const { who, answer } = document.body.dataset;
-  tell({ type: "who", who, isAnswer: answer !== undefined, startedAt: performance.timing.requestStart });
+  // から送るので、その前にほかの画面へ進んでも分かるように、先に知らせる。push は、このスマホで通知を受け取る設定か（分からない画面では付けない）
+  const { who, answer, push } = document.body.dataset;
+  const { requestStart: startedAt } = performance.timing;
+  tell({ type: "who", who, isAnswer: answer !== undefined, startedAt, push: push && push === "on" });
   // 予約・取り消し・ログイン・場所を選んだときなど。アプリは、ほかのタブを、次に開いたときに読み直す。押しても送られないこと（断られた画像のまま、続けて
   // 2 回）と、スクリプトが後から送ること（icon.client.js の form.submit()）があるので、押したフォームの、送る中身が作られたときに知らせる。
   // 本人でなくなるもの（isLeaving。ログアウトと「この端末での確認を終える」・退会・登録をやめる）の後は、打ちかけのあるタブも、すぐに読み直す

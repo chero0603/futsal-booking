@@ -225,9 +225,8 @@ test("ストア用のアプリを開ける URL の形は、このアプリのも
     android: ["futsalbooking", "https"],
   });
   assert.deepEqual(permissionsOf(built), [
-    // 近くの施設をさがす
+    // 近くの施設をさがす（おおよその位置だけ。正確な位置と、アプリを閉じている間の位置は求めない）
     "ACCESS_COARSE_LOCATION",
-    "ACCESS_FINE_LOCATION",
     // サーバーとの通信と、通知の受け取り（つながっているかを見る）
     "ACCESS_NETWORK_STATE",
     // 店頭の QR を読む、アイコンにする写真を撮る

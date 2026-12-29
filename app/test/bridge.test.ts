@@ -17,8 +17,11 @@ test("つなぎ先の画面からの、開いた・打っている・送った�
   }
   for (const isAnswer of [true, false]) {
     const who = { type: "who", isAnswer, startedAt: 1.5 };
-    assert.deepEqual(read({ ...who, who: "a-1 b_2" }), { ...who, who: ["a-1", "b_2"] });
-    assert.deepEqual(read({ ...who, who: "" }), { ...who, who: [] });
+    for (const push of [true, false])
+      assert.deepEqual(read({ ...who, who: "a-1 b_2", push }), { ...who, who: ["a-1", "b_2"], push });
+    // このスマホで通知を受け取る設定か、分からない画面（前のサーバーの画面も）
+    for (const push of [undefined, null, "true"])
+      assert.deepEqual(read({ ...who, who: "", push }), { ...who, who: [], push: null });
   }
   const opened = { type: "opened", url: `${SERVER}/reservations`, startedAt: 1.5 };
   const shown = { ...opened, address: opened.url, isLoggingIn: false };
@@ -85,7 +88,8 @@ test("開いた画面が、ログインの途中の画面かを見分ける", ()
 
 test("ほかのサイトの画面と、画面の中のほかのサイトの枠からの知らせは、読まない", () => {
   for (const from of ["https://example.com/", "https://challenges.cloudflare.com", "about:blank", ""])
-    for (const type of ["sent", "scan"]) assert.equal(read({ type, isLeaving: false }, from), null, `${type} ${from}`);
+    for (const type of ["sent", "scan", "locate"])
+      assert.equal(read({ type, isLeaving: false }, from), null, `${type} ${from}`);
 });
 
 test("開いた画面として受け取るのは、つなぎ先の、お客さんの画面だけ", () => {

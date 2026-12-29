@@ -1,7 +1,7 @@
-// スマホの番号（通知の送り先）を取る順番と、取れないときに出す知らせ（app/src/push-token.ts）
+// スマホの番号（通知の送り先）を取る順番と、取れないときに出す知らせ、番号を Expo に送り直すか（app/src/push-token.ts）
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { takeToken } from "../src/push-token.ts";
+import { keepResending, takeToken } from "../src/push-token.ts";
 
 const TOKEN = "ExponentPushToken[a]";
 /** iPhone のストア用のアプリ */
@@ -59,4 +59,66 @@ test("番号を断られるか、15 秒返事が来なければ、待つのを�
   assert.equal(isDone, false, "まだ待つ");
   t.mock.timers.tick(1);
   assert.deepEqual(noticeOf(await asking), failed);
+});
+
+/** 番号の送り直しを切り替えられるスマホ。asked に、切り替えたことを順に残す。画面は、開いた順に 1, 2, … に求めたもの */
+function resending({ isWorking = true } = {}) {
+  const asked: boolean[] = [];
+  const at = { isWorking };
+  const keep = keepResending(async (isOn) => {
+    asked.push(isOn);
+    if (!at.isWorking) throw new Error("切り替えられない");
+  });
+  return { ...keep, at, asked: () => asked.splice(0) };
+}
+
+test("受け取っていない画面（やめた後・ログアウトや退会の後）が出たら、番号の送り直しを止め、また受け取っている画面が出たら、始める。同じ知らせが続いても、1 回だけ", async () => {
+  const { told, asked } = resending();
+  await told(true, 1);
+  assert.deepEqual(asked(), [], "受け取ったままなら、送っている途中のものを止めないように、何もしない");
+  await told(null, 2);
+  assert.deepEqual(asked(), [], "受け取っているか分からない画面（設定の無い画面と、前のサーバーの画面）");
+  await told(false, 3);
+  await told(false, 4);
+  await told(null, 5);
+  assert.deepEqual(asked(), [false]);
+  await told(true, 6);
+  await told(true, 7);
+  assert.deepEqual(asked(), [true]);
+  await told(false, 8);
+  assert.deepEqual(asked(), [false]);
+});
+
+test("アプリを開いて、はじめに出た画面で、受け取っていないと分かったとき（ほかの端末からログアウトされたなど）も、止める", async () => {
+  const { told, asked } = resending();
+  await told(false, 1);
+  assert.deepEqual(asked(), [false]);
+});
+
+test("前に求めた画面の知らせが、後から届いても、いまの設定を変えない。番号を取った後は、取る前に求めた画面で止めない", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 100 });
+  const { told, taken, asked } = resending();
+  await told(false, 20);
+  await told(true, 10);
+  assert.deepEqual(asked(), [false]);
+  // 番号を取ると、expo-notifications が、送り直しを始める
+  taken();
+  await told(false, 99);
+  assert.deepEqual(asked(), []);
+  await told(true, 101);
+  assert.deepEqual(asked(), [], "もう始まっている");
+  await told(false, 102);
+  assert.deepEqual(asked(), [false]);
+  // スマホの時計が戻ると、どちらが先か比べられないので、後から届いた方にする
+  await told(true, 50);
+  assert.deepEqual(asked(), [true]);
+});
+
+test("止められなかったら、次に出た画面で、もう一度止める", async () => {
+  const { told, asked, at } = resending({ isWorking: false });
+  await told(false, 1);
+  at.isWorking = true;
+  await told(false, 2);
+  await told(false, 3);
+  assert.deepEqual(asked(), [false, false]);
 });

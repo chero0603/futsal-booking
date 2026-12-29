@@ -66,16 +66,21 @@ const OPENED = "/assets/opened.js";
 const SITE = "http://localhost:8787";
 /** アプリに渡す、画面を使っている人の印 */
 const whoOf = ({ text }: Res) => /<body data-who="([^"]*)"/.exec(text)?.[1];
-/** 画面のスクリプトが動いたときの知らせ。isAnswer は、フォームを送った結果の画面か */
-const whoTold = (page: Res, isAnswer: boolean) => ({ type: "who", who: whoOf(page), isAnswer, startedAt: 1 });
+/** 画面のスクリプトが動いたときの知らせ。isAnswer は、フォームを送った結果の画面か、push は、通知を受け取る設定か（分からなければ無い） */
+const whoTold = (page: Res, isAnswer: boolean, push: { push?: boolean } = {}) => ({
+  type: "who",
+  who: whoOf(page),
+  isAnswer,
+  startedAt: 1,
+  ...push,
+});
 /** 画面 page が出て、フォーム action を送ったときに、アプリに届くもの（種類と、ログアウトか） */
 async function toldBy(tab: Tab, page: Res, action: string) {
   const told: unknown[] = [];
-  const answer = / data-answer>/.test(page.text) ? { answer: "" } : {};
-  const [view, document] = [
-    new EventTarget(),
-    Object.assign(new EventTarget(), { body: { dataset: { who: whoOf(page), ...answer } } }),
-  ];
+  const dataset: Record<string, string> = {};
+  const [, marks = ""] = /<body([^>]*)>/.exec(page.text) ?? [];
+  for (const [, name = "", value = ""] of marks.matchAll(/ data-([a-z]+)(?:="([^"]*)")?/g)) dataset[name] = value;
+  const [view, document] = [new EventTarget(), Object.assign(new EventTarget(), { body: { dataset } })];
   const context = createContext({
     ReactNativeWebView: { postMessage: (data: string) => told.push(JSON.parse(data)) },
     addEventListener: view.addEventListener.bind(view),
@@ -257,7 +262,10 @@ test("入力を断られた画面からのログアウトと「この端末で�
     const [, action = ""] = /<form method="post" action="(\/logout[^"]*)">/.exec(page.text) ?? [];
     assert.deepEqual([page.status, action !== ""], [400, true], path);
     assert.ok(whoOf(page), path);
-    assert.deepEqual(await toldBy(tab, page, action), [whoTold(page, true), { type: "sent", isLeaving: true }], path);
+    // 会員が通知を受け取っているかは、入力の誤りを出した画面では調べない。登録なしの人は、受け取れない
+    const push = tab === guest ? { push: false } : {};
+    const sentOut = { type: "sent", isLeaving: true };
+    assert.deepEqual(await toldBy(tab, page, action), [whoTold(page, true, push), sentOut], path);
     // 直して送り直すのは、本人でなくなるものではない
     assert.deepEqual((await toldBy(tab, page, path)).at(-1), { type: "sent", isLeaving: false }, path);
     tab.headers.set("user-agent", SAFARI);
@@ -266,7 +274,7 @@ test("入力を断られた画面からのログアウトと「この端末で�
   }
   const mypage = await member.get("/mypage");
   assert.deepEqual(await toldBy(member, mypage, "/logout"), [
-    whoTold(mypage, false),
+    whoTold(mypage, false, { push: false }),
     { type: "opened", url: `${SITE}/shown`, startedAt: 1, who: whoOf(mypage) },
     { type: "sent", isLeaving: true },
   ]);
