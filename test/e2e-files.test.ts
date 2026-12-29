@@ -1,5 +1,6 @@
 // e2e の項目のファイルの選び方（scripts/e2e-files.ts。scripts/e2e.mjs が使う）: 全部・分けた 1 つ（CI）・名指し（手元と、
-// kit/run-regression.mjs）。どう分けても、流さない項目が出ず、ログに会員の情報が出ないことの確かめがどこでも最後に入ること
+// kit/run-regression.mjs）。どう分けても、流さない項目が出ず、ログに会員の情報が出ないことの確かめがどこでも最後に入ること。どの 2 つの
+// ファイルが同じ組になっても、足す施設の ID が重ならないこと
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -109,4 +110,109 @@ test("文書に書いた e2e の項目の名前は、どれも、いまのファ
     named.filter(({ file }) => !items.includes(file)),
     [],
   );
+});
+
+/** 囲みを開いたすぐ後からの文字 text を、閉じるまでの、いちばん外側の要素（「,」区切り）と、閉じた後の文字に分ける */
+function closeList(text: string) {
+  const items = [""];
+  let depth = 0;
+  let end = 0;
+  for (const [token] of text.matchAll(/"[^"]*"|`[^`]*`|[^]/g)) {
+    end += token.length;
+    if (/^[[{(]$/.test(token)) depth++;
+    if (/^[\]})]$/.test(token) && --depth < 0) break;
+    if (token === "," && !depth) items.push("");
+    else items.push(`${items.pop()}${token}`);
+  }
+  return { items: items.map((item) => item.trim()).filter(Boolean), rest: text.slice(end) };
+}
+
+const CALLS = /\baddFacility\b\(?|INSERT INTO "?tenant\b/gi;
+/**
+ * e2e のファイルの中身 code で、施設を足す呼び出し（calls。はじめの引数が ID）ごとに、その ID の出どころだけを読む。読めるのは、文字で
+ * 渡すか、すぐ外の「配列かオブジェクトの中身を順に取り出す for」か「はじめの引数が ID の関数」の変数を渡す形。ほかの渡し方は、重なりを
+ * 見落とさないように、誤りにする
+ */
+function facilityIds(code: string, calls = CALLS): string[] {
+  return [...code.matchAll(calls)].flatMap(({ 0: call, index }) => {
+    const line = `施設の ID を読めない書き方: ${code.slice(index).split("\n", 1).join()}`;
+    const read = (items: string[], pattern: RegExp) => {
+      assert.ok(items.length, line);
+      return items.map((item) => pattern.exec(item)?.[1] ?? assert.fail(line));
+    };
+    const given = call.endsWith("(") ? closeList(code.slice(index + call.length)).items[0] : undefined;
+    if (!given || !/^\w+$/.test(given)) return read([given ?? ""], /^"([\w-]+)"$/);
+    const before = code.slice(0, index);
+    const wrapper = new RegExp(`(?<!export |export async )function (\\w+)\\(${given}\\b[^)]*\\) \\{\\s*$`).exec(before);
+    if (wrapper) {
+      const ids = facilityIds(code, new RegExp(`(?<!function |[.\\w])${wrapper[1]}\\(`, "g"));
+      return read(ids, /(.+)/);
+    }
+    const loop = before.slice(before.lastIndexOf("for (const ["));
+    const [head = "", object] =
+      new RegExp(`^for \\(const \\[${given}\\b[^\\]]*\\] of (?:Object\\.entries\\((\\w+)\\)|\\[)`).exec(loop) ?? [];
+    const list = closeList(object ? (code.split(`const ${object} = {`)[1] ?? "") : loop.slice(head.length));
+    assert.match(object ? loop.slice(head.length) : list.rest, /^\) \{\s*$/, line);
+    return read(list.items, object ? /^"?([\w-]+)"?:/ : /^\[\s*"([\w-]+)"/);
+  });
+}
+
+/** 中身を files（ファイルの名前と中身）で読み、2 つ以上のファイルで足す施設の ID と、そのファイルの名前。読めた ID の数も返す */
+function sharedFacilities(files: [string, string][]) {
+  const made = new Map<string, string[]>();
+  for (const [name, text] of files) {
+    // import の行と、行の全部がコメントの行は、呼び出しではない（別の名前で import するものは、呼び出しを見落とすので残す）
+    const code = text.replaceAll(/^import (?![^;]*addFacility as )[^;]*;|^\s*(?:\/\/|\/?\*).*$/gm, "");
+    for (const id of new Set(facilityIds(code))) made.set(id, [...(made.get(id) ?? []), name]);
+  }
+  return { count: made.size, shared: [...made].filter(([, names]) => names.length > 1) };
+}
+
+test("足す施設の ID は、どの 2 つのファイルでも重ならない（同じ組になると、1 つの D1 に同じ ID を入れて落ちるため）", () => {
+  const { count, shared } = sharedFacilities(
+    all
+      .filter((name) => name.endsWith(".mjs") && name !== "facility.mjs")
+      .map((name) => [name, readFileSync(new URL(`../e2e/${name}`, import.meta.url), "utf8")]),
+  );
+  assert.ok(count > 50, `読めた ID が少ない: ${count}`);
+  assert.deepEqual(shared, []);
+});
+
+test("足す施設の ID の読み方: どの渡し方で重ねても見つけ、施設と関係の無い文字は数えない。読めない渡し方が 1 か所でもあれば、誤りにする", () => {
+  const read = (...texts: string[]) => sharedFacilities(texts.map((text, i) => [`${i}.mjs`, text])).shared;
+  const plain = 'addFacility("umi", "うみ");\n';
+  const forms = {
+    文字: 'addFacility(\n  "umi",\n  "うみ", [{ email: STAFF, role: "member" }],\n);\n',
+    配列: 'for (const [id, name] of [\n  ["yama", "やま"],\n  [\n    "umi",\n    "うみ",\n  ],\n]) {\n  addFacility(id, name);\n}\n',
+    オブジェクト:
+      'const NAMES = {\n  yama: "やま",\n  "umi": "うみ",\n};\nfor (const [id, name] of Object.entries(NAMES)) {\n  addFacility(id, name);\n}\n',
+    関数: 'function open(id, name, staff = []) {\n  addFacility(id, name, staff);\n}\nopen("yama", "やま");\nopen("umi", "うみ");\nawait page.open(url);\n',
+  };
+  for (const [form, text] of Object.entries(forms)) {
+    assert.deepEqual(read(plain, text), [["umi", ["0.mjs", "1.mjs"]]], form);
+    assert.deepEqual(read(text, text.replaceAll("umi", "kawa").replaceAll("yama", "mori")), [], form);
+  }
+  // 施設の ID と同じ形の文字が、2 つのファイルにあってもよい。同じファイルの中の 2 か所も、重なりに数えない
+  const others =
+    'const EVENT = {\n  title: "個サル",\n};\n// addFacility(id)\nfor (const [day, name] of [\n  ["umi", "うみ"],\n]) {\n  press(day, name);\n}\n';
+  const facility = 'import { addFacility, openAs as open } from "./facility.mjs";\naddFacility("kawa", "かわ");\n';
+  assert.deepEqual(read(others + forms.オブジェクト, others + facility + facility), []);
+
+  for (const text of [
+    "addFacility(ID, NAME);",
+    'addFacility(`${name}-1`, "うみ");',
+    'addFacility(isWide ? "umi" : "yama", "うみ");',
+    'for (const [name, id] of [["うみ", "umi"]]) {\n  addFacility(id, name);\n}',
+    'for (const [id] of [["umi"], [YAMA]]) {\n  addFacility(id, "うみ");\n}',
+    'for (const [id] of [["umi"]].slice(1)) {\n  addFacility(id, "うみ");\n}',
+    'const NAMES = {\n  umi: "うみ",\n  ...MORE,\n};\nfor (const [id, name] of Object.entries(NAMES)) {\n  addFacility(id, name);\n}',
+    "for (const [id, name] of Object.entries(NAMES)) {\n  addFacility(id, name);\n}",
+    'function open(id) {\n  addFacility(id, "うみ");\n}\nopen("umi");\nopen(YAMA);',
+    'export function open(id) {\n  addFacility(id, "うみ");\n}\nopen("umi");',
+    'function open(id) {\n  addFacility(id, "うみ");\n}',
+    "FACILITIES.forEach(addFacility);",
+    'import { addFacility as add } from "./facility.mjs";\nadd("umi", "うみ");',
+    'db.prepare(\'INSERT INTO "tenant" ("id") VALUES (?)\').run("umi");',
+  ])
+    assert.throws(() => read(forms.文字 + text), /施設の ID を読めない書き方/, text);
 });

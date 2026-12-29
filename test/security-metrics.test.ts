@@ -145,7 +145,7 @@ test("照合: LINE の新規登録で確かめるコードも数える。ほか�
   answerAs(t, { sub: "U-1", name: "はなこ" });
   await signInWith(tab, "line");
   await tab.post("/signup", { username: "はなこ", email: TARO });
-  await tab.post("/signup/verify", { otp: "123456" });
+  await tab.post("/signup/verify", { otp: wrongCode(app) });
   assert.deepEqual(counted(app), ["code.send sent", "code.verify mismatch"]);
 
   const next = app.browser();

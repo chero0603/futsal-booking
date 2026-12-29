@@ -8,6 +8,7 @@ import {
   addMember,
   answerAs,
   CODE_REFUSED,
+  hasSameCode,
   lastCode,
   type Provider,
   rows,
@@ -250,8 +251,7 @@ for (const [who, email] of [
       return screen(await tab.get("/signup/verify"));
     };
     const miss = async (times: number) => {
-      const isZero = app.mails().some(({ subject }) => subject.includes("000000"));
-      for (let i = 0; i < times; i++) await tab.post("/signup/verify", { otp: isZero ? "111111" : "000000" });
+      for (let i = 0; i < times; i++) await tab.post("/signup/verify", { otp: wrongCode(app) });
     };
     assert.deepEqual((await go()).notices, []);
     // 2 回までなら、前のコードが使えるので、送り直さない
@@ -362,10 +362,14 @@ test("前のコードを確かめる途中の、どこで再送が重なって�
       };
       await tab.post("/signup/verify", { otp: old });
       app.hook.before = () => {};
+      if (hasSameCode(app, 0)) {
+        failFrom--;
+        continue;
+      }
       isResent = count > resentAt;
       isHit = count > failFrom + 1;
       // 前のコードで会員になれたか、再送が、登録の完了より後だった
-      if (rows(app, "user", "id").length || app.mails().length < 2 || lastCode(app) === old) continue;
+      if (rows(app, "user", "id").length || app.mails().length < 2) continue;
       const place = `${resentAt} 番めで再送し、${failFrom} 番めの後から失敗`;
       assert.ok(isUsable(app), `新しいコードが消えた: ${place}`);
       const { location } = await tab.post("/signup/verify", { otp: lastCode(app) });
@@ -428,9 +432,14 @@ for (const [name, path, form] of [
         assert.ok((await tab.post(path, form)).status < 400);
         saved = draftOf(app).draft;
       };
-      await tab.post("/signup/verify", { otp: wrongCode(app) });
-      isHit = saved !== undefined;
+      const otp = wrongCode(app);
+      await tab.post("/signup/verify", { otp });
       app.hook.before = () => {};
+      if (hasSameCode(app, 0, otp)) {
+        at--;
+        continue;
+      }
+      isHit = saved !== undefined;
       if (isHit) assert.deepEqual(draftOf(app), { draft: saved, isChecking: false }, String(at));
     }
   });

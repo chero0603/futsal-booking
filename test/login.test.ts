@@ -15,6 +15,8 @@ import {
   CODE_REFUSED,
   comeBack,
   failAt,
+  hasSameCode,
+  hideCode,
   IPHONE,
   lastCode,
   MINUTE,
@@ -393,13 +395,19 @@ test("間違えすぎて使えなくなったコードは、合っていても�
   addMember(app);
   for (const email of [TARO, "new@example.jp"]) {
     const tab = app.browser();
-    await tab.post("/login/email", { email });
-    const otp = lastCode(app);
-    for (let i = 0; i < 3; i++) await tab.post("/login/email/verify", { otp: wrongCode(app) });
-    assert.equal(screen(await tab.get("/login/email/code")).wait, 30, email);
-    const late = screen(await tab.post("/login/email/verify", { otp }));
-    assert.deepEqual([late.status, late.errors, late.wait], [400, { otp: CODE_REFUSED }, 0], email);
-    assert.deepEqual(screen(await tab.post("/login/email/resend")).notices, ["info: コードを再送しました。"], email);
+    let otp = "";
+    let sent = 0;
+    do {
+      app.db.exec('DELETE FROM "throttle"');
+      sent = app.mails().length;
+      await tab.post("/login/email", { email });
+      otp = lastCode(app);
+      for (let i = 0; i < 3; i++) await tab.post("/login/email/verify", { otp: wrongCode(app) });
+      assert.equal(screen(await tab.get("/login/email/code")).wait, 30, email);
+      const late = screen(await tab.post("/login/email/verify", { otp }));
+      assert.deepEqual([late.status, late.errors, late.wait], [400, { otp: CODE_REFUSED }, 0], email);
+      assert.deepEqual(screen(await tab.post("/login/email/resend")).notices, ["info: コードを再送しました。"], email);
+    } while (hasSameCode(app, sent));
     assert.equal((await tab.post("/login/email/verify", { otp })).status, 400, "前のコードは、もう使えない");
     assert.equal(
       (await tab.post("/login/email/verify", { otp: lastCode(app) })).location,
@@ -424,7 +432,7 @@ test("本人がコードを使い終わった後に、同じアドレスを入�
       status: res.status,
       headers: [...res.headers.keys()],
       wait: screen(res).wait,
-      text: res.text.replace(/<p>[^<]*(?=@example\.jp に6桁)/, "<p>＊").replaceAll(/ value="\d{6}"/g, ""),
+      text: hideCode(res.text).replace(/<p>[^<]*(?=@example\.jp に6桁)/, "<p>＊"),
     }));
     return { before, views };
   };
@@ -501,7 +509,7 @@ test("コードを確かめるまでの応答は、会員・利用を停止し�
         status,
         location,
         headers: [...headers.keys()],
-        text: text.replace(/<p>[^<]*(?=@example\.jp に6桁)/, "<p>＊"),
+        text: hideCode(text).replace(/<p>[^<]*(?=@example\.jp に6桁)/, "<p>＊"),
       }));
     };
     const stranger = await seen("nobody@example.jp");
@@ -733,7 +741,7 @@ test("審査用のログイン: ほかのアドレスでは、審査用のコー
       location,
       headers: [...headers.keys()],
       errors: screen({ status, location, headers, text }).errors["otp"],
-      text: text.replace(/<p>[^<]*(?=@example\.jp に6桁)/, "<p>＊").replace(/ value="\d*"/, ""),
+      text: hideCode(text).replace(/<p>[^<]*(?=@example\.jp に6桁)/, "<p>＊"),
     }));
   };
   const stranger = await seen("nobody@example.jp");

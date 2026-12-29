@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { collect, decision, evaluate } from "../decision.ts";
 
 test("判定を毎回読み直し、判定が 1 つも無ければ、測れたと数えない", async () => {
@@ -119,15 +119,18 @@ test("実際のランナーは読込時の変異を検出し、次回は元の�
   assert.equal(result.status, 0, result.stderr);
 });
 
-test("実際のランナーは、落ちたところで止め、落ちたテストだけを読み直してもう一度流す。再現しなければ、次のテストから続ける", (t) => {
+/** src/domain/a.ts を tests で確かめる、ランナー専用の小さなプロジェクトの場所。src/domain/a.ts と tests は、呼ぶ側が書く */
+function projectOf(t: TestContext, tests: string[]) {
   const cwd = mkdtempSync(join(tmpdir(), "decision-order-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   for (const dir of ["scripts", "test", "src", "src/domain"]) mkdirSync(join(cwd, dir));
   for (const file of ["scripts/decision-runner.mjs", "test/decision.ts"]) copyFileSync(file, join(cwd, file));
-  writeFileSync(
-    join(cwd, "kit.config.json"),
-    JSON.stringify({ mutation: { tests: { "src/domain/a.ts": ["test/a.test.ts", "test/b.test.ts"] } } }),
-  );
+  writeFileSync(join(cwd, "kit.config.json"), JSON.stringify({ mutation: { tests: { "src/domain/a.ts": tests } } }));
+  return cwd;
+}
+
+test("実際のランナーは、落ちたところで止め、落ちたテストだけを読み直してもう一度流す。再現しなければ、次のテストから続ける。前の変異に気づいたテストから先に流す", (t) => {
+  const cwd = projectOf(t, ["test/a.test.ts", "test/b.test.ts"]);
   // 変異の id に入っている名前のテストが落ちる（「名前?」は、1 回目だけ落ちる）。流したテストは、読み込みの番号と合わせて ran に残す
   writeFileSync(
     join(cwd, "src/domain/a.ts"),
@@ -156,32 +159,89 @@ test("実際のランナーは、落ちたところで止め、落ちたテス�
       ${file === "b" ? 'if (globalThis.broken) throw new Error("テストの読み込みの失敗");' : ""}
     `,
     );
-  const result = spawnSync(
-    "node",
-    [
-      "--input-type=module",
-      "-e",
-      `
-    import assert from "node:assert/strict";
-    import { strykerPlugins } from "./scripts/decision-runner.mjs";
-    const runner = new strykerPlugins[0].injectableClass();
-    const run = async (id) => {
-      Object.assign(globalThis, { loads: 0, ran: [], broken: false });
-      const { status } = await runner.mutantRun({ activeMutant: { id, fileName: "src/domain/a.ts" } });
-      return [status, globalThis.ran.join(" ")];
-    };
-    assert.deepEqual(await run("-"), ["survived", "1A 1B 1C 1D 1E"], "気づかなければ、全部を 1 回ずつ流す");
-    assert.deepEqual(await run("B D"), ["killed", "1A 1B 2B"], "気づいたら、残りは流さない");
-    assert.deepEqual(await run("D"), ["killed", "1A 1B 1C 1D 2D"], "2 つ目のファイルのテスト");
-    assert.deepEqual(await run("B? D"), ["killed", "1A 1B 2B 3C 3D 4D"], "再現しなければ、次のテストから続ける");
-    assert.deepEqual(await run("B?"), ["error", "1A 1B 2B 3C 3D 3E"], "再現しない失敗だけなら、検出とも見逃しとも数えない");
-    assert.deepEqual(await run("E?"), ["error", "1A 1B 1C 1D 1E 2E"], "最後のテストの、再現しない失敗");
-    assert.deepEqual(await run("A load"), ["error", ""], "先のファイルのテストで落ちる変異でも、後のファイルの読み込みの失敗を見落とさない");
-  `,
-    ],
-    { cwd, encoding: "utf8" },
+  /** 新しいプロセスで、変異 ids を順に当てたときの、それぞれの結果と流したテスト */
+  const run = (...ids: string[]): unknown => {
+    const result = spawnSync(
+      "node",
+      [
+        "--input-type=module",
+        "-e",
+        `
+      import { strykerPlugins } from "./scripts/decision-runner.mjs";
+      const runner = new strykerPlugins[0].injectableClass();
+      const results = [];
+      for (const id of ${JSON.stringify(ids)}) {
+        Object.assign(globalThis, { loads: 0, ran: [], broken: false });
+        const { status } = await runner.mutantRun({ activeMutant: { id, fileName: "src/domain/a.ts" } });
+        results.push([status, globalThis.ran.join(" ")]);
+      }
+      console.log(JSON.stringify(results));
+    `,
+      ],
+      { cwd, encoding: "utf8" },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  assert.deepEqual(run("-"), [["survived", "1A 1B 1C 1D 1E"]], "気づかなければ、全部を 1 回ずつ流す");
+  assert.deepEqual(run("B D"), [["killed", "1A 1B 2B"]], "気づいたら、残りは流さない");
+  assert.deepEqual(run("D"), [["killed", "1A 1B 1C 1D 2D"]], "2 つ目のファイルのテスト");
+  assert.deepEqual(run("B? D"), [["killed", "1A 1B 2B 3C 3D 4D"]], "再現しなければ、次のテストから続ける");
+  assert.deepEqual(run("B?"), [["error", "1A 1B 2B 3C 3D 3E"]], "再現しない失敗だけなら、検出とも見逃しとも数えない");
+  assert.deepEqual(run("E?"), [["error", "1A 1B 1C 1D 1E 2E"]], "最後のテストの、再現しない失敗");
+  assert.deepEqual(
+    run("A load"),
+    [["error", ""]],
+    "先のファイルのテストで落ちる変異でも、後のファイルの読み込みの失敗を見落とさない",
   );
-  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(
+    run("B D", "D", "C D", "B?", "-"),
+    [
+      ["killed", "1A 1B 2B"],
+      ["killed", "1B 1A 1C 1D 2D"],
+      ["killed", "1D 2D"],
+      ["error", "1D 1B 2B 3A 3C 3E"],
+      ["survived", "1D 1B 1A 1C 1E"],
+    ],
+    "最近気づいたテストから流し、残りは書いた順。再現しない失敗では、順を変えない。気づかなければ、全部を流す",
+  );
+});
+
+test("実際のランナーは、計測の前に、どのテストも 1 つだけで通ることを確かめる。前のテストに頼るものがあれば、名前を出して始めない", (t) => {
+  const cwd = projectOf(t, ["test/a.test.ts"]);
+  writeFileSync(join(cwd, "src/domain/a.ts"), "let count = 0;\nexport const add = () => ++count;\n");
+  /** 2 つめのテストの中身が second のときの、計測の前の確かめの結果。時計は、テストを 1 つ流すごとに 1 ミリ秒進む */
+  const dryRun = (second: string) => {
+    writeFileSync(
+      join(cwd, "test/a.test.ts"),
+      `
+      import assert from "node:assert/strict";
+      import { decision } from "./decision.ts";
+      import { add } from "../src/domain/a.ts";
+      const count = (name, check) => decision(name, () => { globalThis.ran.push(name); check(); });
+      count("1 つめ", () => assert.equal(add(), 1));
+      count("2 つめ", () => ${second});
+    `,
+    );
+    const script = `
+      import { strykerPlugins } from "./scripts/decision-runner.mjs";
+      globalThis.ran = [];
+      performance.now = () => globalThis.ran.length;
+      const { status, tests } = await new strykerPlugins[0].injectableClass().dryRun();
+      console.log(JSON.stringify([status, tests.map((test) => test.timeSpentMs), globalThis.ran]));
+    `;
+    return spawnSync("node", ["--input-type=module", "-e", script], { cwd, encoding: "utf8" });
+  };
+  const alone = dryRun("assert.ok(add() > 0)");
+  assert.equal(alone.status, 0, alone.stderr);
+  assert.deepEqual(
+    JSON.parse(alone.stdout),
+    ["complete", [2], ["1 つめ", "2 つめ", "1 つめ", "2 つめ"]],
+    "変異ごとの時間の上限に使う時間には、全部を 1 回ずつ流した分だけを入れる",
+  );
+  const dependent = dryRun("assert.equal(add(), 2)");
+  assert.notEqual(dependent.status, 0, "順に流せば通っても、始めない");
+  assert.match(dependent.stderr, /1 つだけ流すと落ちる: test\/a\.test\.ts: 2 つめ/);
 });
 
 test("判定が失敗しても、次のテストに時計やメソッドの差し替えを残さない", async () => {
