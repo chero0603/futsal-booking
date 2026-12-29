@@ -3,6 +3,7 @@ import { isMember } from "./court-rate.ts";
 import { csvFile } from "./csv.ts";
 import { normalizeField } from "./fields.ts";
 import { addDays, monthEnd, timeOf } from "./jst.ts";
+import { type EraseLine, noticeLine } from "./retention.ts";
 import { longDate } from "./schedule.ts";
 
 /** お客さんについて、スタッフが入れるもの。memberUntil は、メンバーの期限の日（メンバーでなければ null） */
@@ -26,6 +27,7 @@ export const CUSTOMER_FILTERS = {
   expiring: { label: "今月で期限が切れる", who: "今月で期限が切れるメンバー" },
   lapsed: { label: "60 日来ていない", who: "60 日来ていないお客さん" },
   caution: { label: "注意あり", who: "注意のあるお客さん" },
+  erasing: { label: "30 日以内に消える", who: "30 日以内に消えるお客さん" },
 } as const;
 export type CustomerFilter = keyof typeof CUSTOMER_FILTERS;
 export const isCustomerFilter = (name: string): name is CustomerFilter => Object.hasOwn(CUSTOMER_FILTERS, name);
@@ -39,11 +41,14 @@ export type Narrowed =
   | { by: "member"; from: string }
   | ({ by: "expiring" } & ExpiringDays)
   | { by: "lapsed"; since: Date }
-  | { by: "caution" };
+  | { by: "caution" }
+  // その日までに、会員でないお客さんの情報の期限が来る（retention.ts）
+  | { by: "erasing"; line: EraseLine };
 export function narrowedBy(filter: CustomerFilter, today: string): Narrowed {
   if (filter === "member") return { by: filter, from: today };
   if (filter === "expiring") return { by: filter, ...expiringDays(today) };
   if (filter === "lapsed") return { by: filter, since: timeOf(lapsedFrom(today), 0) };
+  if (filter === "erasing") return { by: filter, line: noticeLine(today) };
   return { by: filter };
 }
 

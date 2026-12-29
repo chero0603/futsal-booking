@@ -172,6 +172,7 @@ export async function mergeCustomers(
       `UPDATE "customer" SET "name" = ?5, "phone" = ?6, "email" = ?7, "memberUntil" = ?8, "note" = ?9, "caution" = ?10,
          "byStaff" = 1, "bySelf" = "bySelf" AND "name" = ?5 AND "phone" = ?6, "asImported" = 0,
          "createdAt" = max("createdAt", (SELECT "createdAt" FROM "customer" WHERE "tenantId" = ?1 AND "id" = ?2)),
+         "waitedUntil" = max("waitedUntil", (SELECT "waitedUntil" FROM "customer" WHERE "tenantId" = ?1 AND "id" = ?2)),
          "importId" = coalesce("importId", (SELECT "importId" FROM "customer" WHERE "tenantId" = ?1 AND "id" = ?2))
        WHERE "tenantId" = ?1 AND "id" = ?4 AND ${GONE} IS NOT NULL`,
       kept.id,

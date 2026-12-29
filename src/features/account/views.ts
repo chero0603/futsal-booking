@@ -2,7 +2,7 @@
 import { html } from "hono/html";
 import { alert, type Html, openedBy } from "../../http/views/layout.ts";
 import { finishBody, type PermissionView, revokedNotice } from "../../http/views/line-permission.ts";
-import { ABOUT_DELETION, keptAfterLeaving } from "../../http/views/pages.ts";
+import { ABOUT_DELETION, keptAfterLeaving, type KeptFor } from "../../http/views/pages.ts";
 
 /** 残っている予約。place は、施設とコート（かイベントの名前と人数） */
 type Row = { day: string; hours: string; place: string };
@@ -18,7 +18,7 @@ const LINES = [
 /**
  * 消すものと、残っている予約を確かめる。canceling は、取り消す予約（charge は、いまのキャンセル料。かからなければ null）、total は、
  * その合計、using は、使っている最中で、取り消さない予約。terms は、ここで見せた内容、member は、退会する会員の番号、
- * auditDays は、操作の記録を残す日数、permission は、LINE に出した許可（退会した後の知らせのために、一緒に送る）
+ * kept は、残す期間、permission は、LINE に出した許可（退会した後の知らせのために、一緒に送る）
  */
 export function leaveBody(v: {
   notice: string | null;
@@ -28,7 +28,7 @@ export function leaveBody(v: {
   using: Row[];
   terms: string;
   member: string;
-  auditDays: number;
+  kept: KeptFor;
   action: string;
   revokeAction: string;
 }): Html {
@@ -58,7 +58,7 @@ ${
     : ""
 }
 ${LINES.map((line) => html`<p>${line}</p>`)}
-<section>${keptAfterLeaving(v.auditDays)}</section>
+<section>${keptAfterLeaving(v.kept)}</section>
 ${finishBody({ ...last, revokeAction: v.revokeAction, member: v.member, finish })}
 ${ABOUT_DELETION}`;
 }

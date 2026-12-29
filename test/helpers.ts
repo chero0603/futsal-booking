@@ -18,6 +18,7 @@ export const appConfig = (over: Partial<AppConfig> = {}): AppConfig => ({
   supportUrl: undefined,
   mail: { transport: "ses", region: "ap-northeast-1", from: "no-reply@example.jp" },
   push: "off",
+  autoErase: "off",
   turnstileSiteKey: undefined,
   providers: { line: true, google: true },
   reviewLogin: false,

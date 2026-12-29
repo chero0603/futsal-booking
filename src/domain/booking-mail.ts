@@ -7,6 +7,7 @@ import { EVENT_TYPES, type EventType } from "./event.ts";
 import { dateOf, minutesOf } from "./jst.ts";
 import { framed, type Mail, unlinked } from "./mail.ts";
 import { pushMessage, RESERVATIONS } from "./push.ts";
+import { GUEST_NOTE } from "./retention.ts";
 import { dayText, type Period, periodText } from "./schedule.ts";
 
 /** 施設の名前と、電話番号（決めていなければ空） */
@@ -41,10 +42,13 @@ const pushed = (
   push: pushMessage(title, { facility: v.facility, name: "event" in v ? v.event : v.court }, period, path),
 });
 
-/** 予約の確認。毎週の予約は、1 通にまとめる。予約したときの料金と、キャンセル料の段を知らせる */
+/**
+ * 予約の確認。毎週の予約は、1 通にまとめる。予約したときの料金と、キャンセル料の段を知らせる。isGuest は、本人が登録なしで予約したか（情報を
+ * 消す時期も知らせる）。スタッフが入れた予約では、会員かどうかを確かめないので、渡さない
+ */
 export const bookedMail = (
   config: AppConfig,
-  v: BookingMail,
+  v: BookingMail & { isGuest?: boolean },
   bookings: (Booked & { price: number })[],
   fees: CancelFee[],
 ): Mail => ({
@@ -55,7 +59,8 @@ export const bookedMail = (
     `${v.facility}で、次の予約を受け付けました。\n\n` +
       bookings.map((booked) => `${summary(v, booked)}${toPay(booked.price)}\n`).join("") +
       `キャンセル料：${sortFees(fees).map(feeText).join("、") || "かかりません"}\n\n` +
-      howToCancel(config, v),
+      howToCancel(config, v) +
+      (v.isGuest ? `\n\n${GUEST_NOTE}` : ""),
   ),
 });
 

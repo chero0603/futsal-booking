@@ -179,7 +179,10 @@ booking.post(
         times: [{ ...time, detail: placeText(court.name, time) }],
       },
       { actor: visitorActor(c, userId) },
-      ([code = ""]) => (email ? bookedMail(c.env.config, { ...place, to: email }, [{ ...time, code }], fees) : null),
+      ([code = ""]) =>
+        email
+          ? bookedMail(c.env.config, { ...place, to: email, isGuest: userId === null }, [{ ...time, code }], fees)
+          : null,
     );
     // 確かめた後に、ほかの人が先に入れたか、自分の別の予約で上限に達した
     if (typeof saved === "string") return lost(c, o, who, saved, v);

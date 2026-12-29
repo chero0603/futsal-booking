@@ -41,6 +41,10 @@ await step("札で絞り込み、文字と組み合わせ、絞り込んだ人�
       `7990000${i}`,
     );
   }
+  // 会員でなく、長く使っていない人
+  db.prepare(
+    `INSERT INTO "customer" ("id", "tenantId", "name", "phone", "createdAt") VALUES ('kishi-3', 'kishi', '沖 四郎', '09000000004', '2020-01-01T00:00:00.000Z')`,
+  ).run();
   const list = "/staff/t/kishi/customers";
   const { page: phone } = await openAs(browser, OWNER, { ...PHONE, viewport: { width: 390, height: 844 } });
   const names = () => phone.locator(".people a").allInnerTexts();
@@ -52,11 +56,12 @@ await step("札で絞り込み、文字と組み合わせ、絞り込んだ人�
     await fits(phone);
   }
   await phone.goto(B + list);
-  await phone.getByRole("button", { name: "全員（3 人）を、CSV に書き出す" }).waitFor();
+  await phone.getByRole("button", { name: "全員（4 人）を、CSV に書き出す" }).waitFor();
   for (const [label, query, expected] of [
     ["注意あり", "?caution=1", ["浜 三郎"]],
     ["60 日来ていない", "?lapsed=1", ["岸 二郎", "浜 三郎"]],
     ["今月で期限が切れる", "?expiring=1", ["岸 一郎"]],
+    ["30 日以内に消える", "?erasing=1", ["沖 四郎"]],
     ["メンバー", "?member=1", ["岸 一郎", "岸 二郎"]],
   ]) {
     await pick(label, query);
@@ -73,7 +78,7 @@ await step("札で絞り込み、文字と組み合わせ、絞り込んだ人�
   const csv = await readFile(await file.path(), "utf8");
   assert.ok(csv.startsWith("\uFEFF"), "Excel で文字化けしない印");
   assert.match(csv, /岸 一郎.*"=""0312345678""".*\r\n/);
-  assert.doesNotMatch(csv, /二郎|三郎/);
+  assert.doesNotMatch(csv, /二郎|三郎|四郎/);
   assert.deepEqual(
     q(`SELECT "action", "detail" FROM "auditLog" WHERE "tenantId" = 'kishi' AND "action" = 'customer.export'`).map(
       (v) => ({ ...v }),

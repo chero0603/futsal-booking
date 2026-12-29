@@ -296,6 +296,7 @@ test("メンバー・今月で期限が切れる・60 日来ていない・注�
     "今月で期限が切れる",
     "60 日来ていない",
     "注意あり",
+    "30 日以内に消える",
   ]);
   assert.deepEqual(picked(all.text), []);
   for (const [label, path, people, text] of [
@@ -329,6 +330,55 @@ test("メンバー・今月で期限が切れる・60 日来ていない・注�
     // 受付を使っていない施設では、いつも 0 人になるので、わけを出す
     assert.equal(none.includes("「受付」を付けた予約とイベントの日から数えます。"), name === "lapsed");
   }
+});
+
+const ERASED_IN =
+  "会員でないお客さんの情報は、最後の利用か登録から 6 か月で、自動で消えます。予約の記録は、だれのものか分からない形で残ります。";
+
+test("30 日以内に消える人で絞り込め、CSV に書き出せる。会員・使っている人・もう少し先の人は出ない。消える時期の説明も出る", async (t) => {
+  const { app, tab } = await opened(t, "owner");
+  addMember(app);
+  // 今日は 2026-12-23。30 日後（2027-01-22）の 6 か月前は 2026-07-22
+  const old = "2025-01-01T00:00:00.000Z";
+  put(app, "取り込んだだけ", {});
+  put(app, "7月21日に来た", { uses: [["2026-07-21", h(22), "arrived"]] });
+  put(app, "7月22日に来た", { uses: [["2026-07-22", 0, "arrived"]] });
+  put(app, "期限が7月21日", { until: "2026-07-21" });
+  put(app, "期限が7月22日", { until: "2026-07-22" });
+  put(app, "これからの予約がある", { uses: [["2026-12-30", h(10), "booked"]] });
+  put(app, "会員", {});
+  put(app, "とっくに過ぎた", { uses: [["2026-05-01", h(10), "arrived", "event"]] });
+  app.db.prepare(`UPDATE "customer" SET "createdAt" = ?`).run(old);
+  app.db.exec(`UPDATE "customer" SET "userId" = 'u1' WHERE "id" = '会員'`);
+  put(app, "先月登録した", {});
+  app.db.exec(`UPDATE "customer" SET "createdAt" = '2026-11-20T00:00:00.000Z' WHERE "id" = '先月登録した'`);
+
+  const people = ["取り込んだだけ", "7月21日に来た", "期限が7月21日", "とっくに過ぎた"];
+  const { location } = await pick(tab, (await tab.get(LIST)).text, "30 日以内に消える");
+  assert.equal(location, `${LIST}?erasing=1`);
+  const found = await tab.get(`${LIST}?erasing=1`);
+  assert.deepEqual(new Set(shown(found.text)), new Set(people));
+  assert.equal(lead(found.text), "30 日以内に消えるお客さんは、4 人です。 すべてのお客さんを出す");
+  assert.ok(found.text.includes(ERASED_IN));
+  assert.ok(!(await tab.get(LIST)).text.includes(ERASED_IN));
+
+  const csv = await tab.post(`${LIST}/csv/erasing`);
+  assert.equal(csv.status, 200);
+  for (const name of [...people, "先月登録した", "会員"])
+    assert.equal(csv.text.includes(name), people.includes(name), name);
+  assert.equal(
+    rows(app, "auditLog", "action", "detail").at(-1)?.join(),
+    "customer.export,30 日以内に消えるお客さん、4 人",
+  );
+});
+
+test("1 人の画面に、情報が消える時期を書く。会員かどうかが分からないように、どのお客さんにも同じものを出す", async (t) => {
+  const { app, tab } = await opened(t);
+  addMember(app);
+  put(app, "a", {});
+  put(app, "b", {});
+  app.db.exec(`UPDATE "customer" SET "userId" = 'u1' WHERE "id" = 'b'`);
+  for (const id of ["a", "b"]) assert.ok((await tab.get(`${LIST}/${id}`)).text.includes(ERASED_IN), id);
 });
 
 test("絞り込みは、文字での検索と組み合わせられる。さがした文字は URL に残さず、絞り込みは残る。もう一度押すと外れる", async (t) => {

@@ -15,6 +15,7 @@ import {
 import { MAX_TWINS } from "../../domain/customer-merge.ts";
 import { countsText } from "../../domain/entry.ts";
 import { dateOf } from "../../domain/jst.ts";
+import { ERASE_NOTE } from "../../domain/retention.ts";
 import { periodParts } from "../../domain/schedule.ts";
 import { visitSummary } from "../../domain/visit.ts";
 import { staffActor } from "../../http/actor.ts";
@@ -164,6 +165,7 @@ async function customerPage(c: C, o: OpenedFacility, customer: Customer) {
     note,
     edit: `${path}/edit`,
     writing: `${path}/note`,
+    erased: ERASE_NOTE,
     twins: {
       list: twins.slice(0, MAX_TWINS).map((twin) => ({
         id: twin.id,

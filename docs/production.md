@@ -84,6 +84,7 @@ npx wrangler d1 create futsal-booking
 | `SMTP_HOST` | SMTP サーバーのホスト名（`smtp` のときだけ使う）。サーバーの証明書に載っている名前にする（下の「4. 外部サービスの設定」） |
 | `SMTP_PORT` | `465`（最初から TLS）か `587`（STARTTLS）。ほかのポートでは送らない（25 番は Cloudflare が止めている。暗号化しないで送るのは、送り先がこの PC（`localhost`・`127.0.0.1`）のときだけ） |
 | `TURNSTILE_SITE_KEY` | Turnstile を使う場合のサイトキー。空なら使わない |
+| `AUTO_ERASE` | 会員でないお客さんの情報を、6 か月で自動で消すか。`count`（はじめの値）は人数を数えるだけ、`on` は消す、空は何もしない。ほかの値は空と同じ（下の「お客さんの情報の自動の削除」） |
 | `SUPPORT_URL` | お問い合わせ先（`https:` のページか `mailto:` のアドレス）。マイページ・ログイン画面・案内のページなどに出す。空や、ほかの形（`http:`・`javascript:` など）なら出さない |
 | `TERMS_URL`、`PRIVACY_URL` | 利用規約・プライバシーポリシーの URL。マイページと、ログイン画面の「ログインすると…に同意したものとみなします」に出す。空なら出さない |
 
@@ -244,3 +245,85 @@ npx wrangler whoami
 2. 上の 1 と同じに、新しいトークンを作ります
 3. `npx wrangler login` して、`npx wrangler secret put EXPO_ACCESS_TOKEN` で入れ直します。[登録するとすぐに本番で使われる](https://developers.cloudflare.com/workers/configuration/secrets/)ので、デプロイは要りません
 4. 上の 4 と同じに、通知が届くことを見て、「7. ログアウトする」を行います
+
+## お客さんの情報の自動の削除
+
+毎日 3:23（日本時間）に、6 か月使っていない、会員でないお客さんの情報を消します（決まりは `docs/data-retention.md`「会員でないお客さん」）。消した情報は、元に戻せません。
+
+| `AUTO_ERASE` | 動き |
+| --- | --- |
+| 空 | 何もしない |
+| `count` | 消える人を数え、診断ログの `customer.erase_counted` に人数を出す。だれも消さない |
+| `on` | 1 晩に 200 人まで消し、`customer.erased` に人数を出す |
+
+どれも、ログには人数だけが出て、だれもいない日は何も出ません。失敗すると `customer.erase_failed` が出て、次の日にやり直します。
+
+### 消す設定にする
+
+1. `count` のまま、ログの人数を見ます。はじめに消える人が出るのは、早くて公開の 6 か月後です。思ったより多ければ、`on` にせずに調べます
+2. 施設に、いつから消えるかと、残したい人はお客さんの一覧の「30 日以内に消える」から書き出せることを知らせます
+3. **値を変える**: ログインの前に、AI エージェントに `AUTO_ERASE` を `on` にする PR を頼み、マージして `main` の ci の成功を待ちます
+4. **デプロイする**: AI エージェントを終了してから、`npx wrangler login` します。`npx wrangler d1 time-travel info futsal-booking` で、いまの状態に戻すための印（bookmark）を控え、`npm run deploy` をして、「7. ログアウトする」を行います。戻せるのは、無料のプランで 7 日、有料のプランで 30 日の間です
+5. 次の朝、ログの人数を見ます。おかしければ、次の 3:23 までに、3 と 4 と同じ順で、空にしてデプロイします。消えるのは 1 晩に 200 人までです
+
+### データベースを控えから戻す
+
+D1 を前の状態に戻すと（[Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/)）、その後に消した人の情報も戻ります。次の順で、もう一度消します。5 が終わるまでは、戻った人にもお知らせのメールが届くことがあるので、続けて行います。
+
+1. **自動の削除を止める**: 上の「消す設定にする」の 3 と 4 と同じ順で、`AUTO_ERASE` を空にしてデプロイします。ログアウトはせず、続けて 2 に進みます。AI エージェントを動かすのは、ログアウトしてからです
+2. **いまの状態を控える**: ホームに `kept.sql` ができます。入るのは、番号・控えた時刻・役割や停止の状態と、この 31 日に登録したか、登録の内容が変わった会員の、いまのアドレス・電話番号・停止の理由と、スタッフがアドレスを直したお客さんの、いまのアドレスです。流す SQL は `scripts/restore/` にあり、することは各ファイルの先頭に書いてあります（確かめるのは `test/restore-db.test.ts`）
+
+```bash
+npx wrangler d1 execute futsal-booking --remote --file=scripts/restore/1-keep.sql
+npx wrangler d1 export futsal-booking --remote --table=kept --output="$HOME/kept.sql"
+```
+
+3. **戻す**: 時刻は、戻したい時点です。出力に出る、戻す前の印（bookmark）を控えます。まちがえたら、その印に戻して、6 を行います。戻した時点より後にデプロイしていたら、`npm run deploy` で、マイグレーションを当て直します
+
+```bash
+npx wrangler d1 time-travel restore futsal-booking --timestamp=2027-01-01T03:00:00+09:00
+```
+
+4. **取り消したものを、もう一度取り消す**: 戻すと、無効にしたログインや招待、外したスタッフも生き返るので、控えを入れて、いまの状態に合わせます。全員がログアウトし、使われていない招待と、予約の共有のリンクは、すべて無効になります。要るものは、送り直し・共有し直しです。`2-cut.sql` と `3-gone.sql` は、1 回だけ流します（2 回目は誤りになって、何も変わらない）
+
+```bash
+npx wrangler d1 execute futsal-booking --remote --file="$HOME/kept.sql"
+npx wrangler d1 execute futsal-booking --remote --file=scripts/restore/2-cut.sql
+npx wrangler d1 execute futsal-booking --remote --file=scripts/restore/3-gone.sql
+npx wrangler d1 execute futsal-booking --remote --file=scripts/restore/4-sync.sql
+```
+
+5. **控えに無い人を消す**: 消す人の一覧（`goneList`）を見ます。控えた後に登録した人は入りません
+
+```bash
+npx wrangler d1 execute futsal-booking --remote --command "SELECT * FROM goneList"
+```
+
+   - `merged` が 1 の人は、1 人にまとまって消えた人なので、消えません。予約（`coming`）は取り消さず、施設に、もう一度まとめてもらいます
+   - `merged` が 0 で、`coming`（これからの予約の数）が 1 以上の人は、退会などのときに、予約を取り消しています。施設に、台帳で取り消してもらいます。取り消すまでは、次の文でも消えません
+   - まちがって消した人を戻すために戻したのなら、その人を外します（外さないと、もう一度消える）。会員なら、`userId` と `id` の両方です。外す文は、`DELETE FROM gone WHERE id = '<番号>'` です
+
+   見終えたら、消します。戻した後にログインし直した会員と、予約や申し込みを入れた人は、消えません。最後の文（`leftOver`）が何も出さなくなるまで、残ったものを直して、3 つの文を流し直します（戻した後に本人やスタッフが変えたものは、流し直しても変わらない）。残すと決めたものは、そのままで構いません。待つあいだは、「7. ログアウトする」を行います
+
+```bash
+npx wrangler d1 execute futsal-booking --remote --file=scripts/restore/5-erase.sql
+npx wrangler d1 execute futsal-booking --remote --file=scripts/restore/4-sync.sql
+npx wrangler d1 execute futsal-booking --remote --command "SELECT * FROM leftOver"
+```
+
+   - 会員のアドレスか電話番号: いまのものを、消さずに残した会員が使っているので、外してあります。本人に確かめて、アドレスは管理画面で、電話番号は本人の画面で入れ直します
+   - お客さんのアドレス: いまのものを、同じ施設の、消さずに残したお客さんが使っているので、外してあります。施設に、台帳で直してもらいます
+   - まとめた先の人がいないお客さん（`merged` が 2）: まとめた先の人も、もういません。退会したのか、会員にまとまったのかが分からないので、施設に聞きます。消すなら `UPDATE gone SET merged = 0 WHERE id = '<番号>'`、残すなら上の外す文です
+   - 入れない管理者: 招待の途中か、パスキーをやり直した人です。管理画面で招待し直すか、招待を取り消します。だれも入れなければ、`docs/operations.md`「管理者が全員入れなくなったとき」を行います
+   - 前の代表者が残る施設: いまの代表者が、戻した時点より後に参加しています。管理画面で代表者を招待し直し、その人に、前の代表者を外してもらいます
+
+   施設には、戻した時点より後の操作（予約・取り消し・お客さんの情報・設定）が消えたことを知らせます
+
+6. **片付ける**: 控えを、D1 とこの PC から消し、「7. ログアウトする」を行います
+
+```bash
+npx wrangler d1 execute futsal-booking --remote --file=scripts/restore/6-clean.sql
+rm "$HOME/kept.sql"
+```
+
+7. **元の値に戻す**: 「消す設定にする」の 3 と 4 と同じ順で、`AUTO_ERASE` を `count` にしてデプロイします。次の朝の人数を見てから、同じ順で、元の値に戻します

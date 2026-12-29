@@ -236,7 +236,10 @@ test("会員でない人も、メールのコードを確かめるだけで待�
   const url = waitOf(id);
   const next = `?${new URLSearchParams({ next: url })}`;
   assert.equal((await signIn(app, guest, HANAKO.email, next)).location, url);
-  assert.match(plain((await guest.get(url)).text), /空きの知らせは、ha\*+@example\.jp に送ります。 別のアドレスにする/);
+  assert.match(
+    plain((await guest.get(url)).text),
+    /空きの知らせは、ha\*+@example\.jp に送ります。 別のアドレスにする お名前と連絡先は、最後の利用から 6 か月で消します。/,
+  );
   const wrong = await send(guest, url, { name: "", phone: "12345" });
   assert.equal(wrong.status, 400);
   assert.deepEqual(screen(wrong).errors, {

@@ -13,6 +13,7 @@ import {
   readAmount,
   tieFinder,
 } from "../../domain/import.ts";
+import { ERASE_NOTE } from "../../domain/retention.ts";
 import { type Period, periodText } from "../../domain/schedule.ts";
 import { staffActor } from "../../http/actor.ts";
 import type { C } from "../../http/context.ts";
@@ -82,6 +83,7 @@ const WORDS: Words = {
   nothing: "取り込む予約がありません。",
   fixing: "入れないものは、そのままでかまいません。",
   consent: true,
+  erased: ERASE_NOTE,
 };
 
 const rowsOf = (sent: Sent) =>

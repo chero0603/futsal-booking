@@ -3,6 +3,7 @@ import { toCsv } from "../../domain/csv.ts";
 import { memberLabel } from "../../domain/customer.ts";
 import { COLUMNS, guessColumns, hasHeadings } from "../../domain/import.ts";
 import { dateOf } from "../../domain/jst.ts";
+import { ERASE_NOTE } from "../../domain/retention.ts";
 import { staffActor } from "../../http/actor.ts";
 import { lineField } from "../../http/views/fields.ts";
 import {
@@ -102,6 +103,7 @@ export const customers: SheetOf<Row> = {
     hint: "エクセルなどの表で、見出しの行から最後の行までを選んでコピーし、下の欄に貼り付けてください。名前のほかに、電話番号かメールアドレスが要ります。",
     nothing: "取り込む人がいません。",
     consent: true,
+    erased: ERASE_NOTE,
     fixing: "電話番号とメールアドレスは、どちらかがあれば、もう一方は空にできます。",
   },
   columns: COLUMNS,

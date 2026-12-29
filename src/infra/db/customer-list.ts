@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Actor } from "../../domain/audit.ts";
 import { exportDetail, MAX_EXPORTED, MAX_LISTED, type Narrowed, type searchKeys } from "../../domain/customer.ts";
 import { recordAlways } from "./audit-log.ts";
+import { erasable } from "./retention.ts";
 import { all, json, one } from "./rows.ts";
 
 /** さがす文字（searchKeys の形。空なら全員）と、絞り込み（無ければ null） */
@@ -23,11 +24,15 @@ const LAPSED = `p."id" NOT IN (
     SELECT 1 FROM "eventEntry" v WHERE v."tenantId" = p."tenantId" AND v."customerId" = p."id" AND v."status" = 'arrived'
   ))`;
 
+/** 境目（?5 と ?6）までに、情報を消す人。毎晩の処理と同じ条件で選ぶ */
+const ERASING = `p."id" IN (SELECT "id" FROM "customer" WHERE "tenantId" = ?1 AND ${erasable("?5", "?6")})`;
+
 /** 絞り込みの条件と、?5 からの値 */
 function narrowSql(narrow: Narrowed | null): { sql: string; values: string[] } {
   if (narrow?.by === "member") return { sql: `p."memberUntil" >= ?5`, values: [narrow.from] };
   if (narrow?.by === "expiring") return { sql: `p."memberUntil" BETWEEN ?5 AND ?6`, values: [narrow.from, narrow.to] };
   if (narrow?.by === "lapsed") return { sql: LAPSED, values: [narrow.since.toISOString()] };
+  if (narrow?.by === "erasing") return { sql: ERASING, values: [narrow.line.until.toISOString(), narrow.line.day] };
   return { sql: narrow ? `p."caution" <> ''` : "1", values: [] };
 }
 

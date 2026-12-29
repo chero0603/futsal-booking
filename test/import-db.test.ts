@@ -1618,11 +1618,13 @@ test("前に退会して、名前が空のまま残っている人の予約と�
   db.exec(`UPDATE "booking" SET "teamName" = 'みなと', "memo" = 'ビブス', "showName" = 1, "shareKey" = "id" || '!'`);
   // 前の版で退会した人は、名前と連絡先だけが空になっている
   db.exec(`UPDATE "customer" SET "name" = '' WHERE "id" LIKE '%退会した%'`);
+  /** 0026 から後のマイグレーションで足した列は、比べない */
+  const added = ["firstUntil", "waitedUntil"];
   const all = (table: string, where = "TRUE") =>
     db
       .prepare(`SELECT * FROM "${table}" WHERE ${where}`)
       .all()
-      .map((row) => Object.fromEntries(Object.entries(row).filter(([column]) => column !== "firstUntil")));
+      .map((row) => Object.fromEntries(Object.entries(row).filter(([column]) => !added.includes(column))));
   const mine = `"customerId" = '${stays}'`;
   const kept = () => [
     ...["booking", "eventEntry", "eventWait"].map((table) => all(table, mine)),
