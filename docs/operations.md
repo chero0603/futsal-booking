@@ -75,3 +75,71 @@ npx wrangler d1 execute DB --remote --command "UPDATE adminUser SET inviteExpire
    npx wrangler d1 execute DB --remote --command "DELETE FROM passkey WHERE id = '<消すパスキーの id>' AND userId = '<会員の id>'"
    npx wrangler d1 execute DB --remote --command "DELETE FROM account WHERE id = '<消すログイン方法の id>' AND userId = '<会員の id>'"
    ```
+
+### 情報を消してほしいと頼まれたとき
+
+自分で消せる会員には、マイページの「退会する」を案内します。ここで消すのは、自分では消せない次の 3 つの人です（決まりは `docs/data-retention.md`「自分では消せない人」）。会員でないお客さんは、消す設定にした後は、頼まれなくても最後の利用から 6 か月で消えるので（同「会員でないお客さん」）、それより早く消してほしいときに使います。消したものは戻せません。お名前・連絡先は、コマンドの履歴に残るので、文に書きません（使うのは番号だけ）。
+
+| 頼んだ人 | 本人の確かめ方 |
+| --- | --- |
+| 登録せずに予約した人 | 予約のときのメールアドレスから、受付番号（分からなければ、施設と利用した日時）を書いて問い合わせてもらう。差出人は偽れるので、下の 1 で出たアドレスに確かめのメールを送り、返信が来たら本人とする |
+| スタッフが、メールアドレス無しで控えたお客さん | 施設と利用した日時を伺い、その施設に、控えのお名前・電話番号の本人かを確かめてもらう。下の 1 でアドレスが出たお客さんは、上と同じ |
+| 利用を停止している会員 | 登録のメールアドレスに確かめのメールを送り、返信をもらう。乗っ取りの疑いで止めた人は、アドレスが本人のものと限らないので、登録の日時や予約した施設と日時も伺い、管理画面の登録日時と、下の「利用を停止している会員を消す」の 3 で出る予約に合うかを見る |
+
+確かめられなければ消しません。記録があるかどうかも、確かめられるまでは伝えません。
+
+**会員でないお客さんを消す**
+
+1. 受付番号から、お客さんの番号（`id`）と、本人を確かめるアドレスを引く。受付番号が分からなければ、伺った施設に、お客さんの番号（お客さんの画面のアドレスの最後。`/customers/` の後）を聞き、同じ所に入れる。同じアドレスの、ほかの施設の行も出る。`userId` のある行は会員なので、ここでは消さない
+
+   ```sh
+   npx wrangler d1 execute DB --remote --command "SELECT c.id, t.name AS facility, c.userId, c.email FROM customer c JOIN tenant t ON t.id = c.tenantId WHERE c.id IN (SELECT o.id FROM customer o JOIN customer m ON o.id = m.id OR o.email = m.email WHERE m.id = '<受付番号かお客さんの番号>' OR m.id IN (SELECT customerId FROM booking WHERE code = replace('<受付番号かお客さんの番号>', ' ', '') UNION SELECT customerId FROM eventEntry WHERE code = replace('<受付番号かお客さんの番号>', ' ', '')))"
+   ```
+
+2. 消す前に、番号ごとに、次の文で 1 件だけ出ることを見る。何も出なければ、これからの予約か申し込みがあるか、会員か、番号が違うので、消さない。これからの予約は、先に本人か施設に取り消してもらう（使っている最中なら、終わるまで待つ）
+
+   ```sh
+   npx wrangler d1 execute DB --remote --command "SELECT id FROM customer WHERE id = '<お客さんの番号>' AND name <> '' AND userId IS NULL AND NOT EXISTS (SELECT 1 FROM booking b WHERE b.customerId = customer.id AND b.status IN ('booked', 'arrived') AND b.endAt > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) AND NOT EXISTS (SELECT 1 FROM eventEntry n JOIN event e ON e.id = n.eventId WHERE n.customerId = customer.id AND n.status IN ('booked', 'arrived') AND e.endAt > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))"
+   ```
+
+3. 同じ条件で消す
+
+   ```sh
+   npx wrangler d1 execute DB --remote --command "DELETE FROM customer WHERE id = '<お客さんの番号>' AND name <> '' AND userId IS NULL AND NOT EXISTS (SELECT 1 FROM booking b WHERE b.customerId = customer.id AND b.status IN ('booked', 'arrived') AND b.endAt > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) AND NOT EXISTS (SELECT 1 FROM eventEntry n JOIN event e ON e.id = n.eventId WHERE n.customerId = customer.id AND n.status IN ('booked', 'arrived') AND e.endAt > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) RETURNING id"
+   ```
+
+**利用を停止している会員を消す**
+
+1. 管理画面の「会員」で、伺ったアドレスで探し、停止した日と理由を見る。無ければ、下の「この会員の操作の記録」で見る。どちらにも無ければ、迷惑行為で止めた人と同じに扱う
+2. 迷惑行為で止めた人は、消すか、いつ消すかを、運営が 1 件ずつ決める。消すと、同じアドレスで登録し直せるため。ほかの理由なら、そのまま進む
+3. 会員の番号（会員の画面のアドレスの最後）で、予約と申し込みの施設・日時（日本時間）・状態を引く（会員の画面には出ない）。終わっていない `booked` か `arrived` があれば、停止中は自分で取り消せないので、出た施設に取り消してもらう（使っている最中なら、終わるまで待つ）
+
+   ```sh
+   npx wrangler d1 execute DB --remote --command "WITH mine AS (SELECT p.id, t.name AS facility FROM user u JOIN customer p ON p.userId = u.id OR (p.userId IS NULL AND p.email = u.email) JOIN tenant t ON t.id = p.tenantId WHERE u.id = '<会員の番号>') SELECT m.facility, b.status, strftime('%Y-%m-%d %H:%M', b.startAt, '+9 hours') AS startsAt, strftime('%Y-%m-%d %H:%M', b.endAt, '+9 hours') AS endsAt FROM mine m JOIN booking b ON b.customerId = m.id UNION ALL SELECT m.facility, n.status, strftime('%Y-%m-%d %H:%M', e.startAt, '+9 hours'), strftime('%Y-%m-%d %H:%M', e.endAt, '+9 hours') FROM mine m JOIN eventEntry n ON n.customerId = m.id JOIN event e ON e.id = n.eventId ORDER BY startsAt DESC"
+   ```
+
+4. 消す前に、次の文で 1 件だけ出ることを見る。何も出なければ、停止していないか、これからの予約か申し込みがあるか、番号が違うので、消さない
+
+   ```sh
+   npx wrangler d1 execute DB --remote --command "SELECT id FROM user WHERE id = '<会員の番号>' AND banned = 1 AND NOT EXISTS (SELECT 1 FROM booking b JOIN customer p ON p.id = b.customerId WHERE (p.userId = user.id OR (p.userId IS NULL AND p.email = user.email)) AND b.status IN ('booked', 'arrived') AND b.endAt > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) AND NOT EXISTS (SELECT 1 FROM eventEntry n JOIN event e ON e.id = n.eventId JOIN customer p ON p.id = n.customerId WHERE (p.userId = user.id OR (p.userId IS NULL AND p.email = user.email)) AND n.status IN ('booked', 'arrived') AND e.endAt > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))"
+   ```
+
+5. 同じ条件で消す
+
+   ```sh
+   npx wrangler d1 execute DB --remote --command "DELETE FROM user WHERE id = '<会員の番号>' AND banned = 1 AND NOT EXISTS (SELECT 1 FROM booking b JOIN customer p ON p.id = b.customerId WHERE (p.userId = user.id OR (p.userId IS NULL AND p.email = user.email)) AND b.status IN ('booked', 'arrived') AND b.endAt > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) AND NOT EXISTS (SELECT 1 FROM eventEntry n JOIN event e ON e.id = n.eventId JOIN customer p ON p.id = n.customerId WHERE (p.userId = user.id OR (p.userId IS NULL AND p.email = user.email)) AND n.status IN ('booked', 'arrived') AND e.endAt > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) RETURNING id"
+   ```
+
+**どちらも、消した後に**
+
+1. 返った番号（`RETURNING`）が 1 件だけで、頼まれた人のものかを見る。D1 が出す `changes` は、一緒に変わった予約なども数えるので、使わない。同じ文をもう一度流すと、何も返らない
+2. 消えるものと残るものは、退会のときと同じ（`docs/data-retention.md`「退会」）。メモ・キャンセル待ち・受付番号も、その場で消える。会員のアイコンの画像は毎日の掃除で、操作の記録にある番号と理由は 2 日以内に消える
+3. この操作は画面の「操作の記録」に残らないので、頼まれた日・消した日・3 つのうちのどの人か・行った人・問い合わせの番号を、別に控える。迷惑行為で止めた人は、決めたこと（消さないと決めたときも）とその理由も控える。お名前・連絡先と、消した番号は書かない
+4. 頼んだ人に、次を伝える
+   - 消えたもの: お名前・電話番号・メールアドレス・施設のメモ・チーム名・受付番号・共有のリンク。会員なら、会員情報とログイン方法も
+   - 施設に残るもの: 日時・コート・料金・キャンセル料・人数・状態。だれのものか分からない形で、期限を決めずに残る
+   - 施設が、アドレス無しか、ほかのアドレスで控えた記録は、本人のものと分からないので残る。それも消してほしければ、施設と利用した日時を知らせてもらい、上の「会員でないお客さんを消す」で消す
+   - データベースの控えには、無料プランで 7 日、有料プランで 30 日残る（いまのプランのほうだけを伝える）
+   - 施設が前に書き出したファイルと、取り込んだ元の表は、このサービスからは消せない。消してほしければ、施設に頼む
+   - LINE で登録した会員なら、LINE に出した許可は残る。LINE アプリの「連動アプリ」から外せる
+5. 後でデータベースを控えから戻すと、消した人の情報も戻る。`docs/production.md`「データベースを控えから戻す」の順で、もう一度消す
