@@ -5,7 +5,19 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { handedOver, handOver, openPage, openPasskeyBrowser } from "./browser.mjs";
-import { addFacility, becomes, fullDate, heading, KINDS, openCourts, PHONE, press, textOf, WIDE } from "./facility.mjs";
+import {
+  addFacility,
+  becomes,
+  fullDate,
+  heading,
+  KINDS,
+  openCourts,
+  PHONE,
+  press,
+  showsTold,
+  textOf,
+  WIDE,
+} from "./facility.mjs";
 import { B, db, log, one, q, resetThrottle, throttleKey, userId } from "./harness.mjs";
 import { Client, codeOf, plantSignUp, step, UA, waitMail } from "./helpers.mjs";
 
@@ -124,6 +136,7 @@ await step(
       await textOf(phone.locator("main")),
       /料金 12,500円 支払い 当日、施設で支払う キャンセル料 3日前から 50% いま取り消すと 6,250円（50%）/,
     );
+    await showsTold(phone, { atOnce: false });
     // チーム名を入れると、表に出すかを選べる。はじめの値は、施設の設定（出す）
     const show = phone.getByRole("checkbox", { name: "スケジュール表に、チーム名を出す（ほかの人にも見えます）" });
     assert.equal(await show.isVisible(), false);

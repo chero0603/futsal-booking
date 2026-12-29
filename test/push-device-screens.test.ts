@@ -109,6 +109,46 @@ test("アプリのマイページで、このスマホの通知を、受け取�
   }
 });
 
+test("通知を送らない設定では、受け取るボタンが、どの画面にも出ない。前から開いていた画面で押して、番号が送られても、登録しない", async (t) => {
+  const { app, tab, screens } = await finished(t);
+  for (const ua of APPS) {
+    app.bindings.config.push = "off";
+    for (const path of screens) {
+      assert.doesNotMatch((await inApp(tab, ua).get(path)).text, /通知/, path);
+      assert.equal((await tab.post(asks(path)[0] ?? "", { token: TOKEN })).location, path);
+    }
+    assert.doesNotMatch((await tab.get("/mypage")).text, /通知/);
+    assert.equal((await tab.post("/push", { token: TOKEN })).location, "/mypage#push");
+    assert.deepEqual(rows(app, "pushDevice", "token"), []);
+    // 送る設定にすると、どの画面にも出る（送り方は問わない）
+    for (const transport of ["console", "expo"] as const) {
+      app.bindings.config.push = transport;
+      for (const path of screens) assert.deepEqual(askOf(await tab.get(path)), asks(path), path);
+      assert.deepEqual(askOf(await tab.get("/mypage")), asks());
+    }
+  }
+});
+
+test("通知を送らない設定になっても、受け取る設定にしてあるスマホは、マイページでやめられる。届くとは、どの画面にも書かない", async (t) => {
+  const { app, tab, screens } = await finished(t);
+  await inApp(tab).post("/push", { token: TOKEN });
+  app.bindings.config.push = "off";
+  for (const path of screens) assert.doesNotMatch((await tab.get(path)).text, /通知/, path);
+  const on = await tab.get("/mypage");
+  assert.equal(
+    sectionOf(on),
+    "このスマホの通知 このスマホは、通知を受け取る設定です。いまは通知を送っていないので、お知らせはメールだけで届きます。 通知を受け取るのをやめる",
+  );
+  assert.ok(screen(on).actions.includes("/push/off 通知を受け取るのをやめる"));
+  // やめなければ、設定は残り、また送るようになったら届く
+  app.bindings.config.push = "expo";
+  assert.match(plain((await tab.get(screens[0] ?? "")).text), new RegExp(ON));
+  app.bindings.config.push = "off";
+  assert.equal((await tab.post("/push/off")).location, "/mypage#push");
+  assert.deepEqual(rows(app, "pushDevice", "token"), []);
+  assert.doesNotMatch((await tab.get("/mypage")).text, /通知/);
+});
+
 test("ログインの Cookie だけが消えて、同じ会員がログインし直しても、受け取っていることが分かり、やめられる", async (t) => {
   const { app, tab } = await signedIn(t);
   await signIn(app, inApp(tab));

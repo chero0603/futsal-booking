@@ -54,6 +54,8 @@ ${
 type Contact = Parameters<typeof contactFields>[0] & {
   /** 会員でない人が確かめたアドレス（伏せ字）と、確かめ直す画面。会員なら null */
   guest: { email: string; change: string } | null;
+  /** 確かめたアドレスがあるか（会員でない人は、いつもある） */
+  hasEmail: boolean;
   /** 画面を開いた人の印 */
   mark: string;
   action: string;
@@ -67,6 +69,14 @@ const mailNote = ({ guest }: Contact, mail: string) =>
   guest
     ? html`<p class="hint">${mail}は、${guest.email} に送ります。<a class="keep" href="${guest.change}">別のアドレスにする</a></p>`
     : "";
+
+/**
+ * 確定のボタンを押す前に、どの画面でも見せる、施設に伝わるもの。施設のスタッフは、台帳・イベントの名簿・お客さんの画面と、その CSV で見る。
+ * まだ確かめていないアドレスは、施設に渡さない（src/infra/db/customers.ts の emailOf）ので、書かない。
+ * 確定のボタンがいつも見えている画面（askPage）では、開いたときから見えるように、見出しのすぐ下に置く
+ */
+const toldNote = ({ hasEmail }: Contact) =>
+  html`<p class="hint told">お名前・電話番号${hasEmail ? "・メールアドレス" : ""}と、予約の内容は、この施設に伝わります。</p>`;
 
 /** コートの金額を確かめて、確定する。terms は、ここで見せた金額（確定するときに、変わっていないかを確かめる） */
 export const bookBody = (
@@ -89,6 +99,7 @@ ${teamFields(v)}
 <dl>${priceRows(v)}
 <dt>いま取り消すと</dt><dd>${v.cancel ?? "無料"}</dd></dl>
 <input type="hidden" name="terms" value="${v.terms}">${openedBy(v.mark)}
+${toldNote(v)}
 <button type="submit" class="btn">予約を確定する</button>
 </form></section>
 <div class="stack"><a class="btn btn-plain" href="${v.back}">スケジュールに戻る</a>${v.guest ? endGuest("court") : ""}</div>`;
@@ -161,6 +172,7 @@ const askPage = (v: Ask, { heading, mail, total, button }: Words, { note, rest }
 <nav class="crumb"><a href="${v.back}">${icon("left")}イベントに戻る</a></nav>
 <h1>${heading}</h1>
 ${errorSummary(v.errors)}${alert(v.switched)}<div id="notice" data-live>${alert(v.notice)}</div>
+${toldNote(v)}
 <form method="post" action="${v.action}" id="entry" novalidate>
 <section><h2>${v.name}</h2>
 <dl class="facts" id="facts" data-live>${factRows([whenFact(v.when), placeFact(v.facility, v.courts), ...v.people.map(peopleFact)])}</dl></section>

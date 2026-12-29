@@ -18,6 +18,7 @@ main>:has(>.bar){flex:1}
 .bar [role=alert]{font-weight:700}
 .bar [role=alert]+.btn{margin-top:var(--s2)}
 .bar [inert]{opacity:.4;transition:opacity 0s .2s}
+.told{margin:0 0 var(--s4)}
 .crumb:has(.sign){margin:0}
 .crumb a:has(.sign){display:flex;align-items:center;gap:var(--s1);min-height:var(--tap)}
 

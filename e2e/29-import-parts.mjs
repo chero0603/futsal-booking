@@ -202,7 +202,9 @@ await step(
   async () => {
     clear();
     await page.goto(PATH);
-    const csv = (first) => `名前,電話\n${first}${"山田 太郎,09011110001\n".repeat(500_000)}`;
+    // 900 万字。読み切れるかは、行数でなく文字数で決まる。行が多いと、Chromium 161 は、欄に出すだけで何分もかかる
+    const row = `山田 太郎,09011110001,${"あ".repeat(981)}\n`;
+    const csv = (first) => `名前,電話,備考\n${first}${row.repeat(9_000)}`;
     const large = page.locator("[data-large]");
     const next = async (text) => {
       await page.evaluate((value) => {

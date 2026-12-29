@@ -67,6 +67,9 @@ export const KINDS = [
   { id: "student", name: "学生", note: "", hidden: false },
 ];
 
+/** コートの予約・イベントの申し込み・キャンセル待ちを確定する画面で、ボタンの前に出す文 */
+const TOLD = "お名前・電話番号・メールアドレスと、予約の内容は、この施設に伝わります。";
+
 /** メールのコードでログインしたスタッフの、ブラウザの画面 */
 export async function openAs(browser, email, options) {
   const client = new Client(UA.windows);
@@ -96,6 +99,41 @@ export async function fits(page) {
   const { width } = page.viewportSize();
   const content = await page.evaluate(() => document.documentElement.scrollWidth);
   assert.ok(content <= width, `幅 ${width} で ${content} まではみ出す`);
+}
+/**
+ * 施設へ伝わるもの（TOLD）が、幅 320px と、文字の大きさ 2 倍でも、切れず、下の帯やメニューに隠れずに読めること。
+ * atOnce は、確定のボタンがいつも見えている画面（イベント）。ふつうの文字の大きさなら、送らなくても読めること
+ */
+export async function showsTold(page, { atOnce }) {
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 568 });
+  for (const scale of [1, 2]) {
+    const seen = await page.getByText(TOLD).evaluate(
+      (el, { times, stays }) => {
+        const root = document.documentElement;
+        const sizes = ["--t1", "--t2", "--t3", "--t4", "--t5"];
+        const now = sizes.map((name) => Number.parseFloat(getComputedStyle(root).getPropertyValue(name)));
+        sizes.forEach((name, i) => {
+          root.style.setProperty(name, `${now[i] * times}px`);
+        });
+        if (stays) scrollTo(0, 0);
+        else el.scrollIntoView({ block: "start" });
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const lines = [...range.getClientRects()];
+        const isRead = lines.every((line) => {
+          const y = (line.top + line.bottom) / 2;
+          return [line.left + 1, line.right - 1].every((x) => document.elementFromPoint(x, y) === el);
+        });
+        return { lines: lines.length, isRead, over: root.scrollWidth };
+      },
+      { times: scale, stays: atOnce && scale === 1 },
+    );
+    assert.ok(seen.lines >= 2 && seen.isRead, `文字 ${scale} 倍: ${JSON.stringify(seen)}`);
+    assert.ok(seen.over <= 320, `文字 ${scale} 倍: ${seen.over} まではみ出す`);
+  }
+  await page.evaluate(() => document.documentElement.removeAttribute("style"));
+  await page.setViewportSize(size);
 }
 const oneLine = (text) => text.replace(/\s+/g, " ").trim();
 /** locator の文。改行と空白は 1 つの空白にする。どこで改行するかは CSS で決まるので、画面を読み終わるのを待つ */
