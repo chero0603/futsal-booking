@@ -1,4 +1,4 @@
-// LINE でログインするときに会員が LINE に出した許可（LINE アプリの「連動アプリ」に並ぶもの）を、解除か退会の前に取り消す（docs/rules.md「退会」）。
+// LINE でログインするときに会員が LINE に出した許可（LINE アプリの「連動アプリ」に並ぶもの）を、解除か退会の前に取り消す（docs/data-retention.md「退会」）。
 // 取り消しを LINE に送るのは src/infra/line-revocation.ts、画面は src/http/line-permission.ts
 import { z } from "zod";
 

@@ -199,7 +199,7 @@ export function checkCancel(
 }
 
 /**
- * 会員が、now に退会するとき（docs/rules.md「退会」）。残っている予約（bookings）のうち、始まる前のものは取り消し（canceling。
+ * 会員が、now に退会するとき（docs/data-retention.md「退会」）。残っている予約（bookings）のうち、始まる前のものは取り消し（canceling。
  * charge は規定のキャンセル料、total はその合計）、使っている最中のもの（using）は取り消さない。terms は、確かめる画面で見せた内容で、
  * 見せたもの（shown）と違えば ok が false になり、見せ直してから確定してもらう
  */

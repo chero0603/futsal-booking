@@ -152,7 +152,7 @@ type Canceling = { booking: Own; fee: number; detail: string; mail: Mail | null;
 const LEFT = `${ACTIVE} AND EXISTS (SELECT 1 FROM "customer" p WHERE p."id" = "customerId" AND p."name" = '')`;
 
 /**
- * 会員が、残っている予約をまとめて取り消して退会する（docs/rules.md「退会」）。会員の行を消すこと（ログインの記録などは外部キーで、
+ * 会員が、残っている予約をまとめて取り消して退会する（docs/data-retention.md「退会」）。会員の行を消すこと（ログインの記録などは外部キーで、
  * お客さんの行の名前と連絡先はトリガー customer_forget で、一緒に消える）、予約の取り消し（cancels）、それぞれの操作の記録とメール、
  * 空きの知らせまでを、1 つのトランザクションで行う。残っている予約が、会員に見せたもの（seen。使っている最中のものも）から増えるか
  * 減るか変わっているか、利用を停止されているか、確かめたアドレスが email から変わっていれば、何もせず false。確かめることと消すことを
