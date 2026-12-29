@@ -2,11 +2,23 @@
 import { z } from "zod";
 import type { Mail } from "../../domain/mail.ts";
 import type { Actor } from "../../domain/audit.ts";
+import { dateOf } from "../../domain/jst.ts";
 import { recordIfChanged } from "./audit-log.ts";
 import { enqueueIfChanged } from "./mail-outbox.ts";
 import { all, changes, date, flag, one } from "./rows.ts";
 
 const SEARCH_LIMIT = 20;
+/**
+ * 停止した日（日本時間）と理由。user の "banReason" に「2026-12-20 理由」の形で入れ、停止している間だけ残す（書くのは setSuspended）。
+ * 空なら null（停止していないか、この形で残す前に停止した会員）
+ */
+const suspension = z
+  .string()
+  .nullable()
+  .transform((v) => {
+    const [, on, reason] = /^(\d{4}-\d{2}-\d{2}) (.+)$/.exec(v ?? "") ?? [];
+    return on && reason ? { on, reason } : null;
+  });
 const member = z.object({
   id: z.string(),
   username: z.string(),
@@ -17,8 +29,9 @@ const member = z.object({
   givenName: z.string().nullable(),
   createdAt: date,
   suspended: flag,
+  suspension,
 });
-const COLUMNS = `"id", "username", "email", "emailVerified", "phoneNumber", "familyName", "givenName", "createdAt", coalesce("banned", 0) AS "suspended"`;
+const COLUMNS = `"id", "username", "email", "emailVerified", "phoneNumber", "familyName", "givenName", "createdAt", coalesce("banned", 0) AS "suspended", "banReason" AS "suspension"`;
 
 export const memberStore = (db: D1Database) => ({
   /**
@@ -71,7 +84,8 @@ export const memberStore = (db: D1Database) => ({
 
   /**
    * 利用を停止・再開する（Better Auth の admin プラグインの banned。停止中は、ログインの状態を作る直前で止まる）。
-   * 通知（あれば）を送信待ちに入れ、操作の記録を残し、停止のときはログイン中の端末をすべてログアウトする。
+   * 通知（あれば）を送信待ちに入れ、操作の記録を残し、停止のときはログイン中の端末をすべてログアウトする。操作の記録は 1 年で消えるので、
+   * 停止した日と理由は、会員の行にも残し、再開で消す。
    * すでにその状態なら何もせず false を返す。すべて同じトランザクションで、前の文が行を変えたときだけ続ける
    */
   setSuspended: async (
@@ -84,8 +98,10 @@ export const memberStore = (db: D1Database) => ({
   ) => {
     const results = await db.batch([
       db
-        .prepare('UPDATE "user" SET "banned" = ?, "updatedAt" = ? WHERE "id" = ? AND coalesce("banned", 0) != ?')
-        .bind(Number(suspended), now.toISOString(), id, Number(suspended)),
+        .prepare(
+          'UPDATE "user" SET "banned" = ?1, "banReason" = ?2, "updatedAt" = ?3 WHERE "id" = ?4 AND coalesce("banned", 0) != ?1',
+        )
+        .bind(Number(suspended), suspended ? `${dateOf(now)} ${reason}` : null, now.toISOString(), id),
       ...(mail ? [enqueueIfChanged(db, mail, now)] : []),
       recordIfChanged(db, suspended ? "member.suspend" : "member.resume", actor, id, now, { reason }),
       ...(suspended ? [db.prepare('DELETE FROM "session" WHERE "userId" = ? AND changes() > 0').bind(id)] : []),

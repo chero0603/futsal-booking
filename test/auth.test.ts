@@ -33,7 +33,7 @@ import {
 } from "./flows.ts";
 import { mailOnly, T0 } from "./helpers.ts";
 import { customerScreens } from "./routes.ts";
-import { authenticator, openedBy } from "./webauthn.ts";
+import { answerToPasskey, authenticator, openedBy, registerPasskey } from "./webauthn.ts";
 
 const { createAuth } = await import("../src/infra/auth.ts");
 
@@ -1139,6 +1139,56 @@ test("利用を停止した会員は、メールのコードでも LINE・Google
     assert.match((await tab.get(back.location ?? "")).text, SUSPENDED, provider);
   }
   assert.deepEqual(rows(app, "session", "userId"), [], "ログインの状態を作らない");
+});
+
+test("利用を停止した理由は、どのログイン方法で断るときも、応答・Cookie・メール・ログに出さない", async (t) => {
+  const app = startAt(t, { config: { supportUrl: "mailto:support@example.jp" } });
+  addMember(app);
+  for (const provider of ["line", "google"]) addAccount(app, provider);
+  const key = authenticator();
+  const mine = app.browser();
+  await signIn(app, mine);
+  assert.equal(await registerPasskey(mine, key), 200);
+  app.db.exec('DELETE FROM "throttle"');
+  const REASON = "ほかの会員への迷惑行為";
+  const admin = { type: "admin", id: "boss", device: "Mac・Chrome" } as const;
+  assert.equal(await memberStore(app.bindings.DB).setSuspended("u1", true, admin, REASON, null), true);
+  assert.match(String(rows(app, "user", "banReason")[0]), new RegExp(REASON), "理由は、会員の行にある");
+
+  const social = (provider: Provider) => (tab: Tab) => {
+    answerAs(t, { sub: `${provider}-1`, name: "太郎", email: TARO, email_verified: true });
+    return signInWith(tab, provider);
+  };
+  const refusals = {
+    コード: (tab: Tab) => signIn(app, tab),
+    LINE: social("line"),
+    Google: social("google"),
+    パスキー: (tab: Tab) => answerToPasskey(tab, key),
+  };
+  for (const [way, refuse] of Object.entries(refusals)) {
+    const tab = app.browser();
+    const refused = await refuse(tab);
+    const said = refused.text + JSON.stringify([...refused.headers]);
+    assert.match(said, /BANNED_USER/, way);
+    const page = await tab.get(refused.location ?? "/login?error=BANNED_USER");
+    assert.match(page.text, /利用を停止しています/, way);
+    for (const text of [said, page.text])
+      for (const reason of [REASON, encodeURIComponent(REASON)]) assert.ok(!text.includes(reason), way);
+  }
+  await app.settle();
+  assert.ok(!app.printed.join("\n").includes(REASON), "メールとログ");
+});
+
+test("停止と重なって、ログインが残っていても、停止の理由を、画面の処理にも API にも渡さない", async (t) => {
+  const { app, tab } = await signedIn(t);
+  app.db.exec(`UPDATE "user" SET "banned" = 1, "banReason" = '2026-12-11 迷惑行為'`);
+  const { api, headers } = apiOf(app, tab);
+  const session = await api.getSession({ headers: headers() });
+  assert.equal(session?.user.email, TARO);
+  for (const text of [JSON.stringify(session), (await tab.get("/api/me")).text, (await tab.get("/mypage")).text]) {
+    assert.match(text, /たろう/);
+    assert.doesNotMatch(text, /迷惑行為|banReason/);
+  }
 });
 
 test("利用を停止した会員には、Google の自動のつなぎ込みでもログイン方法を足さず、追加の通知も送らない", async (t) => {

@@ -4,7 +4,7 @@
 import type { BetterAuthOptions, BetterAuthPlugin } from "better-auth";
 import type { OrganizationOptions } from "better-auth/plugins/organization";
 
-/** 会員のテーブル（user）に足す列 */
+/** 会員のテーブル（user）に足す列。ほかのプラグインの欄を上書きするので、admin プラグインの後に置く */
 export const appTables = {
   id: "app-tables",
   schema: {
@@ -30,6 +30,9 @@ export const appTables = {
         phoneNumber: { type: "string", required: false, input: false, unique: true },
         // お住まいの地域（任意）。市区町村（5 桁）か都道府県（2 桁）の番号（src/domain/area.ts の areaOf）。見られるのは本人だけ
         homeArea: { type: "string", required: false, input: false },
+        // 利用を停止した日と理由（src/infra/db/members.ts）。admin プラグインの欄を上書きして、Better Auth の応答（getSession など）から外す
+        // （会員には理由を知らせない。docs/rules.md「会員の利用停止」）
+        banReason: { type: "string", required: false, input: false, returned: false },
       },
     },
   },
