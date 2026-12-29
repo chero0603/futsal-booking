@@ -723,6 +723,20 @@ test("公開するまで、取り込みのはじめの画面と、取り込ん�
   assert.deepEqual([again.status, links(again)], [403, []]);
 });
 
+test("お客さんの情報が入る表（名簿と予約）の画面に、情報が自動で消える時期を書く。休業とイベントの画面には出さない", async (t) => {
+  const { tab } = await manager(t);
+  const note =
+    "会員でないお客さんの情報は、最後の利用か登録から 6 か月で、自動で消えます。予約の記録は、だれのものか分からない形で残ります。";
+  const shown = async (path: string) => (await tab.get(`${TOP}/import/${path}`)).text.includes(note);
+  for (const [path, isShown] of [
+    ["customers", true],
+    ["bookings", true],
+    ["closures", false],
+    ["events", false],
+  ] as const)
+    assert.equal(await shown(path), isShown, path);
+});
+
 test("使えるのは、代表者と管理者だけ。担当者には、入口も出さない", async (t) => {
   const { app, tab } = await manager(t, "owner");
   const entry = `<a class="btn btn-small" href="${PATH}">名簿をまとめて取り込む</a>`;

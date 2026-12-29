@@ -85,6 +85,8 @@ await step(
 );
 
 const GUEST = "irie-guest@example.com";
+/** 会員でない人にだけ、確かめる画面と確認のメールで知らせる文 */
+const ERASED_IN = "お名前と連絡先は、最後の利用から 6 か月で消します。";
 /** 会員でない人が、メールのコードで本人を確かめて、選んだ枠（book）の画面に戻る */
 async function identify(book) {
   await phone.waitForURL(`${B}/login?${nextOf(book)}`);
@@ -137,6 +139,7 @@ await step(
       /料金 12,500円 支払い 当日、施設で支払う キャンセル料 3日前から 50% いま取り消すと 6,250円（50%）/,
     );
     await showsTold(phone, { atOnce: false });
+    await phone.getByText(ERASED_IN).waitFor();
     // チーム名を入れると、表に出すかを選べる。はじめの値は、施設の設定（出す）
     const show = phone.getByRole("checkbox", { name: "スケジュール表に、チーム名を出す（ほかの人にも見えます）" });
     assert.equal(await show.isVisible(), false);
@@ -158,6 +161,7 @@ await step(
       `受付番号：${number}`,
       "料金：12,500円（当日、施設でお支払いください）",
       "キャンセル料：3日前から 50%",
+      ERASED_IN,
     ])
       assert.ok(mail.body.includes(line), `${line}\n${mail.body}`);
     assert.doesNotMatch(mail.body, /https?:|\/f\//);
@@ -288,6 +292,7 @@ await step("予約した後の画面から、ユーザーネームを入れる�
   assert.deepEqual(await taken(phone, "A"), ["10時から11時まで、 あなたの予約", "19時30分から22時まで、 あなたの予約"]);
   await phone.goto(B + path("A", 12, 13));
   assert.deepEqual([await phone.inputValue("#name"), await phone.inputValue("#phone")], ["入江 一郎", "09033330001"]);
+  assert.equal(await phone.getByText(ERASED_IN).count(), 0, "会員には出さない");
   await press(phone, "予約を確定する");
   await heading(phone, "予約できました");
   const customers = q(`SELECT "userId", "email" FROM "customer" WHERE "tenantId" = 'irie' AND "phone" = '09033330001'`);

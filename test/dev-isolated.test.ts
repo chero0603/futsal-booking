@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -75,7 +75,11 @@ for (const [name, starter] of Object.entries(STARTERS))
     });
 
 test("wrangler dev を起動するのは、npm run dev のほかは、止め方を持つ scripts/wrangler-dev.mjs だけ", () => {
-  const files = ["scripts", "e2e"].flatMap((dir) => readdirSync(pathOf(dir)).map((name) => `${dir}/${name}`));
+  const files = ["scripts", "e2e"].flatMap((dir) =>
+    readdirSync(pathOf(dir), { recursive: true, encoding: "utf8" })
+      .map((name) => `${dir}/${name}`)
+      .filter((file) => statSync(pathOf(file)).isFile()),
+  );
   const starts = /"wrangler",\s*"dev"|npx wrangler dev/;
   assert.deepEqual(
     files.filter((file) => starts.test(readFileSync(pathOf(file), "utf8"))),

@@ -26,6 +26,7 @@ import {
   TARO,
   wrongCode,
 } from "./flows.ts";
+import type { AppConfig } from "../src/config.ts";
 import { timeOf } from "../src/domain/jst.ts";
 import type { FieldSpec } from "../src/http/fields.ts";
 import { mailOutboxStore } from "../src/infra/db/mail-outbox.ts";
@@ -35,6 +36,7 @@ import { h, NOW, opened } from "./ledger.ts";
 import { enter, umi } from "./reserve.ts";
 import { codeRoutes } from "./routes.ts";
 import { choose, HERE } from "./search.ts";
+import { putCustomer } from "./twins.ts";
 
 /** Workers の入口に届く要求 */
 const incoming = (url: string) => z.custom<Parameters<typeof worker.fetch>[0]>().parse(new Request(url));
@@ -718,6 +720,95 @@ test("入口: 毎日の掃除は、終わるまで続くよう実行環境に渡
   await runCron(app, DAILY);
   assert.deepEqual([...app.icons.keys()], ["icons/live.webp"]);
   assert.deepEqual(app.db.prepare('SELECT "id" FROM "verification"').all(), []);
+});
+
+/** 6 か月使っていない人 2 人（1 人は、もう 1 日たつと期限が来る）と、使っている人がいるところ。NIGHT は、毎日の処理の時刻 */
+const NIGHT = Date.parse("2027-01-05T18:23:00.000Z");
+function withOldCustomers(t: TestContext, autoErase: AppConfig["autoErase"]) {
+  const app = startApp(t, { config: { autoErase } });
+  app.db.exec(`INSERT INTO "tenant" ("id", "name", "slug", "createdAt") VALUES ('t1', 'みなと', 'minato', '')`);
+  putCustomer(app.db, "古い人", { phone: "09011112222", createdAt: "2026-01-01T00:00:00.000Z" });
+  putCustomer(app.db, "明日の人", { phone: "09033334444", createdAt: "2026-07-05T15:00:00.000Z" });
+  putCustomer(app.db, "新しい人", { phone: "09055556666", createdAt: "2027-01-01T00:00:00.000Z" });
+  app.db.exec(`INSERT INTO "verification" VALUES ('v', 'a', '', '2020-01-01T00:00:00.000Z', 'd', 'd')`);
+  const [errors, infos] = [t.mock.method(console, "error", () => {}), t.mock.method(console, "log", () => {})];
+  const LINE = z.object({ severity: z.string(), phase: z.string(), event: z.string(), people: z.number().optional() });
+  /** ログに出た、重さ・出来事・人数。人の情報と番号が入っていないことも確かめる */
+  const logged = () =>
+    [...errors.mock.calls, ...infos.mock.calls].map(({ arguments: [line] }) => {
+      assert.doesNotMatch(String(line), /人|0901|0903|0905|t1|みなと/);
+      const { severity, phase, event, people } = LINE.parse(JSON.parse(String(line)));
+      assert.equal(phase, "cron");
+      return [severity, event, people];
+    });
+  const left = () =>
+    app.db
+      .prepare('SELECT "id" FROM "customer" ORDER BY "createdAt"')
+      .all()
+      .map((row) => row["id"]);
+  const cleaned = () => app.db.prepare('SELECT "id" FROM "verification"').all().length === 0;
+  return { app, logged, left, cleaned };
+}
+
+test("入口: 毎日の処理は、設定が on なら、6 か月たったお客さんの情報を消し、人数だけを INFO で残す。消す人がいない夜は、何も残さない", async (t) => {
+  const { app, logged, left, cleaned } = withOldCustomers(t, "on");
+  await runCron(app, DAILY, NIGHT);
+  assert.deepEqual([left(), cleaned()], [["明日の人", "新しい人"], true]);
+  assert.deepEqual(logged(), [["INFO", "customer.erased", 1]]);
+  await runCron(app, DAILY, NIGHT);
+  assert.equal(logged().length, 1);
+  await runCron(app, DAILY, NIGHT + 864e5);
+  assert.deepEqual([left(), logged().length], [["新しい人"], 2]);
+});
+
+test("入口: 毎日の処理は、設定が count なら、消えるはずの人数を INFO で残すだけで、だれも消さない。off なら、数えもしない", async (t) => {
+  const { app, logged, left, cleaned } = withOldCustomers(t, "count");
+  await runCron(app, DAILY, NIGHT);
+  assert.deepEqual([left().length, cleaned()], [3, true]);
+  assert.deepEqual(logged(), [["INFO", "customer.erase_counted", 1]]);
+  app.bindings.config.autoErase = "off";
+  await runCron(app, DAILY, NIGHT);
+  assert.deepEqual([left().length, logged().length], [3, 1]);
+});
+
+test("入口: お客さんの情報を消せなくても、ほかの掃除と営業時間の控えは済んでいる。失敗を ERROR で残し、次の日にやり直す", async (t) => {
+  const { app, logged, left, cleaned } = withOldCustomers(t, "on");
+  app.db.exec(`CREATE TRIGGER "broken" BEFORE DELETE ON "customer" BEGIN SELECT RAISE(ABORT, '古い人'); END`);
+  await assert.rejects(runCron(app, DAILY, NIGHT), /^Error: customer\.erase_failed$/);
+  assert.deepEqual([left().length, cleaned()], [3, true]);
+  assert.equal(app.db.prepare('SELECT "date" FROM "courtDayRun"').all().length, 1);
+  assert.deepEqual(logged(), [["ERROR", "customer.erase_failed", undefined]]);
+  app.db.exec(`DROP TRIGGER "broken"`);
+  await runCron(app, DAILY, NIGHT + 864e5);
+  assert.deepEqual(left(), ["新しい人"]);
+});
+
+test("入口: お客さんの情報を消し始めるのは、ほかの夜の処理が終わってから。ほかが失敗しても消す", async (t) => {
+  const { app, logged, left } = withOldCustomers(t, "on");
+  const ran: string[] = [];
+  app.hook.before = (sql, batch = []) => {
+    if (batch.some((each) => each.includes('"verification"'))) {
+      ran.push("cleanup");
+      throw new Error("D1");
+    }
+    if (sql.includes('"courtDayRun"') || batch.some((each) => each.includes('"courtDayRun"'))) ran.push("courtDay");
+    if (sql.includes('DELETE FROM "customer"') || sql.includes("LIMIT ?3")) ran.push("erase");
+  };
+  // 1 つが失敗しても、続けて動く分が、すべて終わるまで待つ
+  const later: Promise<unknown>[] = [];
+  const waitUntil = (work: Promise<unknown>) => void later.push(work);
+  const context = z.custom<typeof app.context>().parse({ waitUntil });
+  const settle = async () => {
+    await Promise.allSettled(later);
+  };
+  await runCron({ ...app, context, settle }, DAILY, NIGHT);
+  assert.deepEqual([...new Set(ran)].sort(), ["cleanup", "courtDay", "erase"]);
+  assert.ok(ran.indexOf("erase") > Math.max(ran.lastIndexOf("cleanup"), ran.lastIndexOf("courtDay")), ran.join());
+  assert.deepEqual(left(), ["明日の人", "新しい人"]);
+  assert.deepEqual(logged(), [
+    ["ERROR", "cleanup.failed", undefined],
+    ["INFO", "customer.erased", 1],
+  ]);
 });
 
 test("入口: 1 分ごとの処理は、送信待ちの通知を送る。D1 が使えなければ、ログに残す", async (t) => {

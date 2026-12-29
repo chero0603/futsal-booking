@@ -14,6 +14,7 @@ import {
   searchKeys,
 } from "../../domain/customer.ts";
 import { dateOf } from "../../domain/jst.ts";
+import { ERASE_NOTE } from "../../domain/retention.ts";
 import { isManager } from "../../domain/tenant.ts";
 import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
@@ -103,6 +104,12 @@ async function csvOf(c: C, o: OpenedFacility, asked: Asked, listed: number) {
 
 // ---------- 一覧 ----------
 
+/** 絞り込みの、数え方の説明（要るものだけ） */
+const NOTES: Partial<Record<CustomerFilter, string>> = {
+  lapsed: "「受付」を付けた予約とイベントの日から数えます。一度も付けていない人は、入れていません。",
+  erasing: ERASE_NOTE,
+};
+
 /** 一覧と書き出しで選ぶ人 */
 const wantedOf = ({ text, filter }: Omit<Asked, "page">) => ({
   keys: searchKeys(text),
@@ -125,10 +132,7 @@ async function listPage(c: C, o: OpenedFacility, sent: Asked, notice: string | n
     only: filter ?? "",
     picks: FILTERS.map((value) => ({ value, label: CUSTOMER_FILTERS[value].label })),
     lead: leadOf(sent, total, people.length),
-    note:
-      filter === "lapsed"
-        ? "「受付」を付けた予約とイベントの日から数えます。一度も付けていない人は、入れていません。"
-        : "",
+    note: filter ? (NOTES[filter] ?? "") : "",
     clear: filter ? "すべてのお客さんを出す" : text ? "さがすのをやめる" : null,
     csv: await csvOf(c, o, sent, total),
     rows: people.map(({ id, name, phone, count, teamName, memo, memberUntil }) => ({

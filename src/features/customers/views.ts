@@ -176,7 +176,7 @@ ${cutAt ? html`<p class="hint">同じ電話番号の人が多いので、名前�
 /**
  * 1 人の画面。見るだけで、直す所は別の画面にある。summary は、来店の回数・最後に来た日・来なかった回数・メンバーの期限。book は、この人の
  * 予約を入れる台帳、edit と writing は、連絡先とメンバーの期限を直す画面と、メモと注意を書く画面。phone と email は、無ければ空。
- * twins は、同じ人かもしれない人
+ * erased は、情報が消える時期。twins は、同じ人かもしれない人
  */
 export const customerBody = (
   v: Note & {
@@ -188,6 +188,7 @@ export const customerBody = (
     email: string;
     edit: string;
     writing: string;
+    erased: string;
     twins: Twins;
     back: string;
     bookings: BookingRow[];
@@ -205,7 +206,8 @@ ${v.note ? html`<p class="lines">${v.note}</p>` : html`<p>メモはありませ�
 <section><h2>連絡先</h2>
 <dl><dt>電話番号</dt><dd>${v.phone ? html`<a class="keep" href="${telHref(v.phone)}">${v.phone}</a>` : "なし"}</dd>
 <dt>メールアドレス</dt><dd>${v.email || "なし"}</dd></dl>
-<a class="btn btn-small" href="${v.edit}">連絡先とメンバーの期限を直す</a></section>
+<a class="btn btn-small" href="${v.edit}">連絡先とメンバーの期限を直す</a>
+<p class="hint">${v.erased}</p></section>
 ${twinSection(v.twins)}
 <section><h2>予約</h2>${bookingList(v.bookings)}</section>
 </div>

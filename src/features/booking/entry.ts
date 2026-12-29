@@ -129,7 +129,10 @@ entry.post(
       facility.tenantId,
       { event, customer: { userId, email, ...v.data }, counts, price, fees },
       { actor: visitorActor(c, userId), detail: `${placeText(event.courts.join("・"), event)}、${people}` },
-      (code) => (email ? bookedMail(c.env.config, { ...place, to: email }, [{ ...event, code, price }], fees) : null),
+      (code) => {
+        const to = email && { ...place, to: email, isGuest: userId === null };
+        return to ? bookedMail(c.env.config, to, [{ ...event, code, price }], fees) : null;
+      },
     );
     if (id) {
       c.var.sendQueuedMails();

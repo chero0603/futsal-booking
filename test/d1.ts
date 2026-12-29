@@ -20,7 +20,8 @@ function d1(db: DatabaseSync, before: Before) {
   const run = (sql: string, values: SQLInputValue[]) => {
     const start = writtenRows(db);
     const results = db.prepare(sql).all(...values);
-    return { success: true, results, meta: { changes: writtenRows(db) - start } };
+    const written = writtenRows(db) - start;
+    return { success: true, results, meta: { changes: written, rows_written: written } };
   };
   const prepare = (sql: string, values: SQLInputValue[] = []) => ({
     sql,
@@ -101,6 +102,11 @@ const turn = () => new Promise<void>((resolve) => void immediate(resolve));
 export function memoryD1() {
   const db = new DatabaseSync(":memory:");
   migrate(db);
+  return d1Of(db);
+}
+
+/** すでにある DB を、アプリに渡せる形にする */
+export function d1Of(db: DatabaseSync) {
   const hook: { before: Before } = { before: () => {} };
   const before: Before = async (...query) => {
     await turn();

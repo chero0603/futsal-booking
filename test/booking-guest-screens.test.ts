@@ -79,6 +79,29 @@ test("会員でない人は、メールのコードを確かめるだけで、�
   assert.equal((await tab.get(BOOK)).location, path, "二重に送っても、入った予約が出る");
 });
 
+test("登録なしで予約する人には、情報を消す時期を、確かめる画面と確認のメールで知らせる。会員には、どちらにも出さない", async (t) => {
+  const app = umi(t);
+  const note = "お名前と連絡先は、最後の利用から 6 か月で消します。";
+  const mailOf = async (to: string) => {
+    await app.settle();
+    const mail = app.mails().findLast((sent) => sent.to === to && sent.subject.includes("予約を受け付けました"));
+    return mail?.text ?? assert.fail("確認のメールが無い");
+  };
+  const guest = app.browser();
+  await identify(app, guest);
+  assert.ok(plain((await guest.get(BOOK)).text).includes(note));
+  await book(guest);
+  assert.ok((await mailOf(GUEST)).includes(note));
+
+  addMember(app);
+  const member = app.browser();
+  await signIn(app, member);
+  const next = at("/book", { start: "600", end: "660" });
+  assert.ok(!(await member.get(next)).text.includes("か月で消"));
+  await book(member, { terms: termsOf((await member.get(next)).text) }, next);
+  assert.ok(!(await mailOf(TARO)).includes("か月で消"));
+});
+
 test("確かめてから 1 時間で切れる。切れた後は、もう一度確かめるまで、予約することも、入れた予約を見ることもできない", async (t) => {
   const app = umi(t);
   const tab = app.browser();

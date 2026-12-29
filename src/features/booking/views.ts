@@ -54,6 +54,8 @@ ${
 type Contact = Parameters<typeof contactFields>[0] & {
   /** 会員でない人が確かめたアドレス（伏せ字）と、確かめ直す画面。会員なら null */
   guest: { email: string; change: string } | null;
+  /** 会員でない人の情報を、消す時期 */
+  erased: string;
   /** 確かめたアドレスがあるか（会員でない人は、いつもある） */
   hasEmail: boolean;
   /** 画面を開いた人の印 */
@@ -64,10 +66,11 @@ type Contact = Parameters<typeof contactFields>[0] & {
   notice: string | null;
   back: string;
 };
-/** 会員でない人に、メールの届く先を知らせる。mail は、送るメールの呼び名 */
-const mailNote = ({ guest }: Contact, mail: string) =>
+/** 会員でない人に、メールの届く先と、情報を消す時期を知らせる。mail は、送るメールの呼び名 */
+const guestNote = ({ guest, erased }: Contact, mail: string) =>
   guest
-    ? html`<p class="hint">${mail}は、${guest.email} に送ります。<a class="keep" href="${guest.change}">別のアドレスにする</a></p>`
+    ? html`<p class="hint">${mail}は、${guest.email} に送ります。<a class="keep" href="${guest.change}">別のアドレスにする</a></p>
+<p class="hint">${erased}</p>`
     : "";
 
 /**
@@ -92,7 +95,7 @@ export const bookBody = (
 <h1>確かめて、確定する</h1>
 ${errorSummary(v.errors)}${alert(v.switched)}${alert(v.notice)}
 <section>${bookedHead(v)}
-${mailNote(v, "確認のメール")}
+${guestNote(v, "確認のメール")}
 <form method="post" action="${v.action}" class="stack" novalidate>
 ${contactFields(v)}
 ${teamFields(v)}
@@ -178,7 +181,7 @@ ${toldNote(v)}
 <dl class="facts" id="facts" data-live>${factRows([whenFact(v.when), placeFact(v.facility, v.courts), ...v.people.map(peopleFact)])}</dl></section>
 <div id="note" data-live>${note}</div>
 ${contactPart(v)}
-<div id="mail" data-live>${mailNote(v, mail)}</div>
+<div id="mail" data-live>${guestNote(v, mail)}</div>
 ${rest}
 ${openedBy(v.mark)}
 </form>

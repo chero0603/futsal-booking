@@ -19,6 +19,13 @@ export const minutesOf = (date: string, at: Date) => minutesBetween(timeOf(date,
 
 export const addDays = (date: string, days: number) => iso(Date.parse(date) + days * DAY);
 
+/** date の months か月前の日。その月に無い日なら、その月の終わりの日（8 月 31 日の 6 か月前は、2 月 28 日か 29 日） */
+export function monthsBefore(date: string, months: number) {
+  const [year = 0, month = 0, day = 0] = date.split("-").map(Number);
+  const last = new Date(Date.UTC(year, month - months, 0)).getUTCDate();
+  return iso(Date.UTC(year, month - months - 1, Math.min(day, last)));
+}
+
 /** date の月の、終わりの日 */
 export const monthEnd = (date: string) => iso(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)), 0));
 

@@ -254,6 +254,7 @@ test("本人を確かめ、1 つの画面で日時・施設・人数・名前・
     "料金：3,500円（当日、施設でお支払いください）",
   ])
     assert.ok(mail?.text.includes(text), text);
+  assert.ok(!mail?.text.includes(ERASED_IN), "会員には書かない");
   assert.deepEqual(rows(app, "auditLog", "action", "actorType", "actorId", "detail").at(-1), [
     "entry.create",
     "member",
@@ -307,6 +308,9 @@ test("前の日の 18 時を過ぎて申し込んだら、前の日のお知ら�
   assert.doesNotMatch(done, /前の日/);
 });
 
+/** 登録なしの人にだけ、確かめる画面と確認のメールで知らせる文 */
+const ERASED_IN = "お名前と連絡先は、最後の利用から 6 か月で消します。";
+
 test("会員でない人も、メールのコードを確かめるだけで申し込める。次の画面から、会員にもなれる", async (t) => {
   const { app, guest, id } = await opened(t);
   const url = entryOf(id);
@@ -314,7 +318,10 @@ test("会員でない人も、メールのコードを確かめるだけで申�
   assert.equal((await signIn(app, guest, "hanako@example.jp", next)).location, url);
   const confirm = await guest.get(url);
   assert.match(plain(confirm.text), /確認のメールは、ha\*+@example\.jp に送ります。 別のアドレスにする/);
+  assert.ok(confirm.text.includes(ERASED_IN));
   const done = await guest.get(await enter(guest, url, { name: "鈴木 花子" }));
+  await app.settle();
+  assert.ok(app.mails().at(-1)?.text.includes(ERASED_IN));
   assert.match(plain(done.text), /次から、もっと早く/);
   // コートの画面と違い、確かめた状態を終えたら、どのタブかを名乗らない前のアプリでも「参加する」に戻る
   for (const { text } of [confirm, done])

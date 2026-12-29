@@ -25,6 +25,7 @@ export async function runCron({ bindings, context, settle }: App, cron: string, 
     BETTER_AUTH_SECRET: "x".repeat(32),
     MAIL_TRANSPORT: config.mail.transport,
     PUSH_TRANSPORT: config.push,
+    AUTO_ERASE: config.autoErase,
     EXPO_ACCESS_TOKEN: secrets.expoAccessToken,
   };
   worker.scheduled({ scheduledTime, cron, noRetry: () => {} }, env, context);

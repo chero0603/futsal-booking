@@ -66,6 +66,15 @@ test("予約の確認のメール: 施設・日時・コート・料金・受付
   assert.match(free.text, /心当たりがない場合は、施設へご連絡ください。/);
 });
 
+test("登録なしで予約した人への確認のメールにだけ、情報を消す時期を書く", () => {
+  const sent = (isGuest?: boolean) =>
+    bookedMail(config, { ...booking(), ...(isGuest === undefined ? {} : { isGuest }) }, [{ ...FRIDAY, price: 0 }], []);
+  const note = "\n\nお名前と連絡先は、最後の利用から 6 か月で消します。";
+  assert.ok(sent(true).text.endsWith(`施設（電話 03-0000-0000）へご連絡ください。${note}${FOOTER}`));
+  assert.equal(sent(true).text.replace(note, ""), sent(false).text);
+  assert.deepEqual(sent(), sent(false));
+});
+
 test("取り消したときのメール: 施設と本人のどちらが取り消したかと、かかるキャンセル料を書く", () => {
   const mail = shaped(MAIL, canceledMail(config, booking(), FRIDAY, { fee: 8000, by: "facility" }));
   assert.equal(mail.subject, "【テスト会員】予約を取り消しました");

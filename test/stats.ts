@@ -28,8 +28,11 @@ export type Use = {
   canceled?: [at: string, by: "customer" | "staff"];
 };
 
-/** DB に、営業時間の控え・お客さん・予約・イベント・休業を、そのまま置く。施設は t1（コート A・B・C・AB）と t2（コート Z） */
-export function seeder(db: DatabaseSync) {
+/**
+ * DB に、営業時間の控え・お客さん・予約・イベント・休業を、そのまま置く。施設は t1（コート A・B・C・AB）と t2（コート Z）。同じ DB に 2 つ作る
+ * ときは、ID が重ならないように prefix を分ける
+ */
+export function seeder(db: DatabaseSync, prefix = "x") {
   const insert = (table: string, row: Record<string, string | number | null>) => {
     const names = Object.keys(row);
     db.prepare(
@@ -37,7 +40,7 @@ export function seeder(db: DatabaseSync) {
     ).run(...Object.values(row));
   };
   let last = 0;
-  const newId = () => `x${++last}`;
+  const newId = () => `${prefix}${++last}`;
   const tenantOf = (courtId: string) => (courtId === "Z" ? "t2" : "t1");
   const periodOf = (date: string, start: number, end: number) => {
     const { startAt, endAt } = span(start, end, date);

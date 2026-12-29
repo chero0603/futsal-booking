@@ -1,6 +1,6 @@
 // 日本時間の日付と時刻（src/domain/jst.ts）
 import assert from "node:assert/strict";
-import { addDays, dateOf, daysBetween, minutesOf, monthEnd, timeOf, weekday } from "../src/domain/jst.ts";
+import { addDays, dateOf, daysBetween, minutesOf, monthEnd, monthsBefore, timeOf, weekday } from "../src/domain/jst.ts";
 import { decision as test } from "./decision.ts";
 import { inEachTimeZone } from "./helpers.ts";
 
@@ -38,6 +38,28 @@ test("月の終わりの日は、月の長さと、うるう年に合わせる",
     ["2027-04-30", "2027-04-30"],
   ] as const)
     assert.equal(monthEnd(date), end, date);
+});
+
+test("何か月か前の日は、月の長さによらず、同じ日付の日。その月に無い日なら、月の最後の日にする", () => {
+  for (const [date, months, before] of [
+    ["2026-12-15", 6, "2026-06-15"],
+    ["2027-03-15", 6, "2026-09-15"],
+    ["2027-06-30", 6, "2026-12-30"],
+    ["2027-01-31", 6, "2026-07-31"],
+    ["2026-12-31", 6, "2026-06-30"],
+    ["2026-08-27", 6, "2026-02-27"],
+    ["2026-08-28", 6, "2026-02-28"],
+    ["2026-08-29", 6, "2026-02-28"],
+    ["2026-08-31", 6, "2026-02-28"],
+    ["2026-09-01", 6, "2026-03-01"],
+    ["2028-08-29", 6, "2028-02-29"],
+    ["2028-08-31", 6, "2028-02-29"],
+    ["2027-12-31", 12, "2026-12-31"],
+    ["2028-02-29", 12, "2027-02-28"],
+    ["2027-01-01", 1, "2026-12-01"],
+    ["2026-12-25", 0, "2026-12-25"],
+  ] as const)
+    assert.equal(monthsBefore(date, months), before, `${date} の ${months} か月前`);
 });
 
 test("日数は、時刻によらず、日本の日付で数える", () => {

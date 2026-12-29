@@ -33,6 +33,8 @@ export type Words = {
   fixing: string;
   /** 表を使う権限があるかを確かめるか（お客さんの情報が入っているもの） */
   consent: boolean;
+  /** お客さんの情報が消える時期（お客さんの情報が入っているもの） */
+  erased?: string;
 };
 /** 表にある名前を、施設のものに合わせる、欄のまとまり。id は表の列、choices は選べるもの */
 export type NameGroup = { id: "court" | "kind" | "type"; label: string; choices: { id: string; name: string }[] };
@@ -123,6 +125,7 @@ export const dataBody = (
     html`<a href="${v.top}/import/${path}"${path === v.path ? html` aria-current="page"` : ""}>${label}</a>`,
 )}</nav>
 ${v.words.intro ? html`<p>${v.words.intro}</p>` : ""}
+${v.words.erased ? html`<p class="hint">${v.words.erased}</p>` : ""}
 ${v.lack ? lackNote({ ...v, lack: v.lack }) : ""}
 ${v.lack && !v.isPaused ? "" : pasteForm(v)}
 ${v.path === "customers" ? TEMPLATE : ""}

@@ -7,6 +7,7 @@ import { yen } from "../../domain/court-rate.ts";
 import { isLeft } from "../../domain/line-permission.ts";
 import { accountDeletedMail } from "../../domain/mail.ts";
 import { canUseEmailLogin } from "../../domain/member.ts";
+import { CUSTOMER_MONTHS } from "../../domain/retention.ts";
 import { periodParts } from "../../domain/schedule.ts";
 import { deviceCookieName } from "../../domain/session.ts";
 import { signUpCookieName } from "../../domain/signup.ts";
@@ -56,7 +57,7 @@ async function leavePage(
     using: using.map(rowOf),
     terms,
     member,
-    auditDays: AUDIT_LOG_DAYS,
+    kept: { auditDays: AUDIT_LOG_DAYS, customerMonths: CUSTOMER_MONTHS },
     action: LEAVE,
     revokeAction: revokeAction(c, LEAVE),
   });
