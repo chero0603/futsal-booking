@@ -7,6 +7,7 @@ import { bodyLimit } from "hono/body-limit";
 import { csrf } from "hono/csrf";
 import { HTTPException } from "hono/http-exception";
 import type { AppConfig, Bindings } from "./config.ts";
+import { IMPORT_KINDS } from "./domain/import.ts";
 import { account } from "./features/account/routes.ts";
 import { admin } from "./features/admin/routes.ts";
 import { api } from "./features/api/routes.ts";
@@ -128,10 +129,10 @@ const site = new Hono<AppEnv>();
 const sameOrigin: MiddlewareHandler<AppEnv> = (c, next) => csrf({ origin: c.env.config.baseUrl })(c, next);
 site.use("*", sameOrigin);
 
-/** 送られた本文の大きさの上限。これを超えるのは、画像と名簿の送信だけ */
+/** 送られた本文の大きさの上限。これを超えるのは、画像と取り込みの送信だけ */
 const MAX_BODY = 10 * 1024 * 1024;
-/** 自前の上限と、欄のそばに出す文のある送り先（画像は src/http/public-profile.ts、名簿は src/features/import） */
-const OWN_LIMIT = /^\/(signup|mypage\/public-profile|staff\/t\/[^/]+\/import\/(customers|bookings|closures))$/;
+/** 自前の上限と、欄のそばに出す文のある送り先（画像は src/http/public-profile.ts、取り込みは src/features/import） */
+const OWN_LIMIT = new RegExp(`^/(signup|mypage/public-profile|staff/t/[^/]+/import/(${IMPORT_KINDS.join("|")}))$`);
 const limitBody = bodyLimit({ maxSize: MAX_BODY });
 /** 大きすぎる送信を、だれが送っても、ログインを読む前に断る（413）。溜めて読むと、ログインしていない人にも、メモリと時間を使われるため */
 const withinLimit: MiddlewareHandler<AppEnv> = (c, next) => (OWN_LIMIT.test(c.req.path) ? next() : limitBody(c, next));

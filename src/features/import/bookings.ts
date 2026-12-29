@@ -23,7 +23,7 @@ import { courtName } from "../../http/ledger.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
 import { checkField, groupField } from "../../http/views/fields.ts";
 import type { Html } from "../../http/views/layout.ts";
-import { contactColumns, isRestored, readContact, seenIn, seenOf } from "./people.ts";
+import { contactColumns, isLost, isRestored, NEAR_NOTE, readContact, seenIn, seenOf, sharing } from "./people.ts";
 import { lineError, nameKey, reasonOf, type Sent, sentRows, type SheetOf } from "./sheet.ts";
 import {
   type Checked,
@@ -41,6 +41,7 @@ import {
   timeProblem,
   type Use,
   type UseRow,
+  writtenOf,
 } from "./uses.ts";
 import type { Words } from "./views.ts";
 
@@ -138,7 +139,11 @@ const checker =
     const unnamed = [...courtError(n, court), ...lineError(n, "kindId", kind ? null : "料金の種類を選んでください。")];
     const errors = [...time.errors, ...unnamed, ...lost];
     // 料金の無い時間なら、料金の種類が違うのかもしれない
-    const shows = refusal?.field === "start" ? [...time.shows, "kindId"] : time.shows;
+    const shows = [
+      ...time.shows,
+      ...(refusal?.field === "start" ? ["kindId"] : []),
+      ...(isLost(content) ? ["email"] : []),
+    ];
     if (!span || !court || !kind || errors.length) return { row, span, isOver, errors, shows, use: null };
     const place = { courtId: court.id, kind: kind.id, ...periodOf(span) };
     const guest = { guestMark: guestMark(content), customerId: null, who: n, known: null, tie: n };
@@ -242,6 +247,28 @@ const columnsOf = ({ courts, kinds }: Place): Column[] => [
   { id: "memo", label: "メモ", isLong: true },
 ];
 
+/** いっしょに足すお客さんと同じ電話番号の人が、もういる予約の、数と一覧（people.ts の sharing） */
+async function nearOf(c: C, tenantId: string, runs: string[], fresh: Checked<Row, Entry>[]) {
+  const added = fresh.flatMap(({ use }) => (use && !use.entry.customerId ? [use.entry] : []));
+  const near = await sharing(c, tenantId, runs, added);
+  const texts = added.flatMap(({ n, name, phone }) =>
+    near.has(n) ? [`${n} 行目　${name}　${phone}（${near.get(n)}）`] : [],
+  );
+  return {
+    count: { id: "near", label: "いっしょに足すお客さんと同じ電話番号の人が、もういる予約", count: near.size },
+    list: { id: "near", label: "同じ電話番号の人が、もういる予約を見る", texts },
+  };
+}
+
+/** 直しが要る行の、書き出す CSV */
+const leftOf = (bad: Checked<Row, Entry>[], columns: Column[]) =>
+  toCsv(
+    bad.map(({ row, errors }) => {
+      const written = writtenOf(row, columns);
+      return [row.n, ...WRITTEN.map((id) => written[id] ?? ""), reasonOf(errors)];
+    }),
+  );
+
 export const bookings: SheetOf<Row> = {
   path: "bookings",
   menu: "/more",
@@ -304,11 +331,13 @@ export const bookings: SheetOf<Row> = {
         })
       : first;
     if (!sorted) return null;
+    const near = await nearOf(c, tenantId, runs, sorted.fresh);
+    const columns = columnsOf(place);
     const part = partOf(sorted, {
       o,
       words: WORDS,
       done,
-      columns: columnsOf(place),
+      columns,
       nameOf: ({ name }) => name,
       lineOf: ({ row, use, own }) => {
         const v = own ?? use?.entry;
@@ -325,6 +354,7 @@ export const bookings: SheetOf<Row> = {
           label: "チーム名のある予約",
           count: showTeam ? list.filter(({ row }) => row.teamName).length : 0,
         },
+        near.count,
       ],
     });
     const guests = guestsOf(people, done);
@@ -333,9 +363,10 @@ export const bookings: SheetOf<Row> = {
       seen: [part.seen, guests].join("\n"),
       known: guests,
       rows: toCsv(rows.map((row) => [row.n, ...ITEMS.map((id) => row[id])])),
-      left: toCsv(sorted.bad.map(({ row, errors }) => [row.n, ...WRITTEN.map((id) => row[id]), reasonOf(errors)])),
+      left: leftOf(sorted.bad, columns),
       different: part.different.map(({ n, own }) => ({ n, href: `/staff/t/${tenantId}/bookings/${own.id}` })),
-      notes: [{ id: "", text: PERSON_NOTE }, ...(showTeam ? [{ id: "team", text: TEAM_NOTE }] : [])],
+      notes: [{ id: "", text: PERSON_NOTE }, NEAR_NOTE, ...(showTeam ? [{ id: "team", text: TEAM_NOTE }] : [])],
+      lists: [near.list, ...part.lists],
       options: remindField(remind, done),
     };
   },

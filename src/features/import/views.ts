@@ -105,7 +105,10 @@ function lackNote({ path, lack, isPaused }: { path: string; lack: Lack; isPaused
 <p><a class="btn" href="${lack.href}" target="_blank">設定の「コートと料金」を開く（新しいタブで開きます）</a></p>`;
 }
 
-/** データを渡す。top は施設の画面のパス、path は取り込むもの、lack は、先に設定で足すもの、isPaused は、取り込んでいる途中か */
+/**
+ * データを渡す。top は施設の画面のパス、path は取り込むもの、lack は、先に設定で足すもの、isPaused は、取り込んでいる途中か。runs の id は、取り消して
+ * いない回の番号（スクリプトが、もう入った行を、貼り付けの欄から除くのに使う）
+ */
 export const dataBody = (
   v: Filled &
     Links & {
@@ -113,7 +116,7 @@ export const dataBody = (
       path: string;
       lack: Lack | null;
       isPaused: boolean;
-      runs: { href: string; at: string; text: string }[];
+      runs: { id: string | null; href: string; at: string; text: string }[];
     },
 ): Html => html`
 <h1>${v.words.title}</h1>
@@ -129,7 +132,8 @@ ${v.path === "customers" ? TEMPLATE : ""}
 ${
   v.runs.length
     ? html`<section><h2>これまでの取り込み</h2><ul class="rows">${v.runs.map(
-        (run) => html`<li><a href="${run.href}">${run.at}</a><span>${run.text}</span></li>`,
+        (run) =>
+          html`<li${run.id ? html` data-run="${run.id}"` : ""}><a href="${run.href}">${run.at}</a><span>${run.text}</span></li>`,
       )}</ul></section>`
     : ""
 }
@@ -217,13 +221,14 @@ ${restart(v)}`;
 type Fix = { n: string; who: string; fields: Html[]; errors: FieldError[] };
 /**
  * 確かめた 1 回分。rows・seen・known・left は、一緒に送る値（確かめた行、表の後の方と比べる行、そのうち次の 500 行にも渡すもの、
- * 書き出す CSV の行）
+ * 書き出す CSV の行）。entered は、この回で入った行の番号
  */
 export type Part = {
   rows: string;
   seen: string;
   known: string;
   left: string;
+  entered: string[];
   /** isRare は、0 なら出さないもの */
   counts: { label: string; id: string; count: number; isRare?: boolean }[];
   fixes: Fix[];
@@ -239,9 +244,9 @@ export type Part = {
   back: { href: string; label: string };
 };
 const partSection = (
-  { rows, seen, known, left, fixes, different, lists }: Part,
+  { rows, seen, known, left, entered, fixes, different, lists }: Part,
   { unit, one }: Words,
-) => html`<div class="stack" data-part>
+) => html`<div class="stack" data-part data-lines="${entered.join(" ")}">
 ${hidden("rows", rows)}<input type="hidden" data-seen value="${seen}"><input type="hidden" data-known value="${known}">
 ${left ? html`<input type="hidden" form="left" name="left" value="${left}">` : ""}
 ${different.map(({ n, href }) => html`<p class="alert info">${n} 行目の${one}は、もう入っています。いま送った内容とは違うので、<a href="${href}" target="_blank">その${one}の画面（新しいタブで開きます）</a>で確かめて、直してください。</p>`)}

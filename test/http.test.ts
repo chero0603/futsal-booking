@@ -1061,13 +1061,14 @@ test("フォームの送信は、BASE_URL の Origin からだけ受け付ける
   assert.equal((await app.browser().post("/login/email", { email: TARO })).location, "/login/email/code");
 });
 
-/** 自前の上限と文を持つ送り先（画像 10MB・名簿 20MB）。大きすぎても、欄のそばに理由を出す */
+/** 自前の上限と文を持つ送り先（画像 10MB・取り込み 20MB）。大きすぎても、欄のそばに理由を出す */
 const OWN_LIMITS = [
   "/signup",
   "/mypage/public-profile",
   "/staff/t/:id/import/customers",
   "/staff/t/:id/import/bookings",
   "/staff/t/:id/import/closures",
+  "/staff/t/:id/import/events",
 ];
 test("10MB を超える送信は、どの送り先でも、だれが送っても、D1 を読む前に 413 で断る。自前の上限のある送り先だけは、その文を出す", async (t) => {
   const { app, tab } = await signedIn(t);
