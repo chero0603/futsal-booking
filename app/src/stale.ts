@@ -294,10 +294,11 @@ export function keepFresh(tab: Tab, { isSeen, reload, discard, restart, hide, ..
       met(tab, { ...page, isLoggingIn: null });
       hearOthers();
       // いまの人の画面と、だれのものでもない画面は残し、戻る先だけを隠す。前の人の画面が、後から届いたのなら、読み終わるのを待たずに見せない。
-      // 捨てて開き直すのは、読み終わって、開き直すアドレスが分かってから（arrived）。送った結果の画面は、送る前の画面を開き直すので、すぐに捨てる
+      // 捨てて開き直すのは、読み終わって、開き直すアドレスが分かってから（arrived）。送った結果の画面は、送る前の画面を開き直すので、すぐに捨てる。
+      // もう読み直しているなら、続けてその画面を待つ
       if (!who.length || isUser(who)) cover(isClean(tab) ? null : "back");
       else if (isAnswer) guard(isRefused);
-      else cover("page");
+      else cover("page", tab.coveredAt);
       // 前の人が送ったものを、いまの人が終えたことにしない
       return isRefused || (who.length && !isSame(ownerOf(who), user.who)) ? null : sending;
     },
@@ -320,7 +321,11 @@ export function keepFresh(tab: Tab, { isSeen, reload, discard, restart, hide, ..
       else hearOthers();
       // 「戻る」で、前の人の画面がそのまま出たら（iPhone）、下の refresh で捨てる
       if (isLeaving || (isUser(who) && !isClean(tab))) drop(restart);
-      else await refresh(false);
+      else {
+        // told で隠した画面が読み終わった。見せてよいかは refresh で決め直す（打っている人は、続けられる）。読み直しているなら、その画面を待つ
+        if (!tab.coveredAt) cover(null);
+        await refresh(false);
+      }
     },
   };
 }
