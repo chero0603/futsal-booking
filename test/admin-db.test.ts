@@ -3,9 +3,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { adminStatus } from "../src/domain/admin.ts";
 import type { Actor } from "../src/domain/audit.ts";
+import type { LogEvent } from "../src/domain/log.ts";
+import { staffLine } from "../src/domain/retention.ts";
 import { adminStore } from "../src/infra/db/admins.ts";
 import { auditLogStore } from "../src/infra/db/audit-log.ts";
 import { cleanup } from "../src/infra/db/cleanup.ts";
+import { eraseStaff } from "../src/infra/db/retention.ts";
 import { beforeBatch, memoryD1 } from "./d1.ts";
 import { T0 } from "./helpers.ts";
 
@@ -268,4 +271,87 @@ test("一覧: 操作した人の種類と、人（操作した人か対象の ID
     ["member"],
   );
   assert.deepEqual(await ids({ user: "u" }), [], "一部だけでは一致しない");
+});
+
+// ---------- 停止した管理者と、参加しなかった人の情報を、1 年で消す（docs/data-retention.md「スタッフとサービス管理者」） ----------
+
+/** 夜の処理の時刻と、その 1 年前の日の 0 時（日本時間）から ms だけ後（負なら前） */
+const NIGHT = new Date("2027-12-22T18:23:00.000Z");
+const edge = (ms: number) => new Date(Date.parse("2026-12-22T15:00:00.000Z") + ms);
+
+/** 管理者 a1・a2 のいるところに、停止した人と参加しなかった人を足して、夜の処理を動かす */
+function leaving() {
+  const f = admins();
+  const events: LogEvent[] = [];
+  /** 招待する（期限は expiresAt）。ID を返す */
+  const invited = async (name: string, expiresAt: Date) => {
+    assert.equal(await f.store.invite(`${name}@example.jp`, A1, new Date(expiresAt.getTime() - 7 * DAY)), true);
+    return (await f.store.findByEmail(`${name}@example.jp`))?.id ?? assert.fail(name);
+  };
+  const register = (id: string) =>
+    f.db
+      .prepare(
+        'INSERT INTO "adminPasskey" ("id", "publicKey", "userId", "credentialID", "counter", "deviceType", "backedUp") VALUES (?1, ?2, ?1, ?1, 0, ?2, 1)',
+      )
+      .run(id, "k");
+  /** 招待して、参加した人 */
+  const joined = async (name: string, expiresAt = edge(-30 * DAY)) => {
+    const id = await invited(name, expiresAt);
+    register(id);
+    return id;
+  };
+  const emails = async () => (await f.store.list()).map(({ email }) => email.split("@")[0] ?? "").sort();
+  const sweep = (mode: "count" | "on" = "on") =>
+    eraseStaff(f.binding, mode, staffLine(NIGHT), (event) => events.push(event));
+  return { ...f, invited, register, joined, emails, sweep, events };
+}
+
+test("管理者は、停止から 1 年で消える。参加しなかった人と、やり直しの後に登録しなかった人は、招待の期限から 1 年。使える人・招待中の人・1 年たたない人は消えない", async () => {
+  const f = leaving();
+  const { store } = f;
+  await store.disable(await f.joined("停止"), A1, edge(-1));
+  await f.invited("参加しなかった", edge(-1));
+  await store.resetPasskey(await f.joined("登録し直さなかった"), A1, new Date(edge(-1).getTime() - 7 * DAY));
+  // 停止と重なって、パスキーが残った人
+  const stuck = await f.joined("停止して鍵が残った");
+  await store.disable(stuck, A1, edge(-1));
+  f.register(stuck);
+
+  await store.disable(await f.joined("停止したばかり"), A1, edge(0));
+  await f.invited("期限が切れたばかり", edge(0));
+  await f.invited("招待中", new Date(NIGHT.getTime() + DAY));
+  await f.joined("期限の古い使える人");
+  const returned = await f.joined("戻った人");
+  await store.disable(returned, A1, edge(-2));
+  await f.invited("戻った人", edge(-1));
+  f.register(returned);
+  const again = await f.joined("停止して招待し直した人");
+  await store.disable(again, A1, edge(-1));
+  await f.invited("停止して招待し直した人", new Date(NIGHT.getTime() + DAY));
+  const kept = ["a1", "a2", "停止したばかり", "期限が切れたばかり", "招待中", "期限の古い使える人", "戻った人"];
+  kept.push("停止して招待し直した人");
+
+  const before = await f.emails();
+  await f.sweep("count");
+  assert.deepEqual([await f.emails(), f.events], [before, [{ event: "admin.erase_counted", people: 4 }]]);
+  await f.sweep();
+  assert.deepEqual(await f.emails(), kept.sort());
+  assert.deepEqual(f.events.slice(1), [{ event: "admin.erased", people: 4 }]);
+  assert.deepEqual(f.ids("adminPasskey").length, 4, "使える人のパスキーは残る");
+  // 消えた人は、はじめての人として招待できる
+  assert.equal(await store.invite("停止@example.jp", A1, NIGHT), true);
+});
+
+test("使える管理者が 1 人なら、その人は残る。1 人もいなければ、だれも消さない", async () => {
+  const f = leaving();
+  await f.invited("参加しなかった", edge(-1));
+  await f.store.disable("a2", A1, edge(-1));
+  // だれもパスキーを持たない（失くして、コマンドでやり直した後など）
+  f.db.exec(`CREATE TABLE "backup" AS SELECT * FROM "adminPasskey"; DELETE FROM "adminPasskey"`);
+  await f.sweep("count");
+  await f.sweep();
+  assert.deepEqual([await f.emails(), f.events], [["a1", "a2", "参加しなかった"], []]);
+  f.db.exec(`INSERT INTO "adminPasskey" SELECT * FROM "backup"`);
+  await f.sweep();
+  assert.deepEqual(await f.emails(), ["a1"]);
 });

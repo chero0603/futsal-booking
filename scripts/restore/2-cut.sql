@@ -11,7 +11,6 @@ delete from "verification";
 delete from "staffVerification";
 delete from "adminVerification";
 update "tenantInvitation" set "status" = 'canceled' where "status" = 'pending';
-update "adminUser" set "inviteExpiresAt" = null;
 update "booking" set "shareKey" = null where "shareKey" is not null;
 
 -- 控えに無いログイン方法（LINE・Google・パスキー）を消す
@@ -20,10 +19,12 @@ delete from "passkey" where "id" not in (select "id" from "kept" where "type" = 
 delete from "staffPasskey" where "id" not in (select "id" from "kept" where "type" = 'login');
 delete from "adminPasskey" where "id" not in (select "id" from "kept" where "type" = 'login');
 
--- 管理者（控えに無い人は、招待を取り消した人）・施設・会員の停止と、受付の QR を、控えに合わせる。会員の "updatedAt" も進める（続けて
+-- 管理者（控えに無い人は、招待を取り消した人か、期限で消えた人。前の停止の日か招待の期限を残し、夜の処理がまた消せるようにする）・施設・
+-- 会員の停止と、受付の QR を、控えに合わせる。管理者の招待は、すべてやめる。会員の "updatedAt" も進める（続けて
 -- もう一度戻すときの控えに、変わった会員として入るように）
-update "adminUser" set "disabledAt" = iif("id" in (select "id" from "kept" where "type" = 'admin'),
-  (select "v" from "kept" where "type" = 'admin' and "id" = "adminUser"."id"), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+update "adminUser" set "inviteExpiresAt" = null, "disabledAt" = iif("id" in (select "id" from "kept" where "type" = 'admin'),
+  (select "v" from "kept" where "type" = 'admin' and "id" = "adminUser"."id"),
+  coalesce("disabledAt", "inviteExpiresAt", strftime('%Y-%m-%dT%H:%M:%fZ', 'now')));
 update "tenant" set "disabledAt" = k."v" from "kept" k where k."type" = 'tenant' and k."id" = "tenant"."id";
 update "facility" set "checkinKey" = k."v" from "kept" k where k."type" = 'checkin' and k."id" = "facility"."tenantId";
 update "user" set "banned" = k."v" ->> 'banned', "banReason" = k."v" ->> 'reason', "banExpires" = k."v" ->> 'until',

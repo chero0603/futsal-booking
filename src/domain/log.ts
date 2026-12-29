@@ -1,14 +1,16 @@
 /** 診断ログに残してよいイベントと、その項目。宛先・本文・URL・例外の詳細などを入れる項目は作らない（docs/security.md） */
 export type LogEvent =
   | { event: "http.failed"; http_status: number }
-  // 情報を消したお客さんの人数と、消さずに数えただけのとき（設定 AUTO_ERASE が count）の、消えるはずの人数
-  | { event: "customer.erased" | "customer.erase_counted"; people: number }
+  // 情報を消したお客さん・スタッフ・サービス管理者の人数と、招待の数。erase_counted は、消さずに数えただけのとき（設定 AUTO_ERASE が
+  // count）の、消えるはずの数
+  | { event: `${"customer" | "invitation" | "staff" | "admin"}.${"erased" | "erase_counted"}`; people: number }
   | {
       event:
         | "config.invalid"
         | "cleanup.failed"
         | "court_day.record_failed"
         | "customer.erase_failed"
+        | "staff.erase_failed"
         | "notification.retry"
         | "notification.dispatch_failed"
         | "notification.enqueue_failed"

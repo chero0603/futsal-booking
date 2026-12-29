@@ -2,10 +2,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Actor } from "../src/domain/audit.ts";
+import type { LogEvent } from "../src/domain/log.ts";
+import { STAFF_ERASED, staffLine } from "../src/domain/retention.ts";
 import { membershipState } from "../src/domain/tenant.ts";
+import { eraseStaff } from "../src/infra/db/retention.ts";
 import { membershipStore, tenantStore } from "../src/infra/db/tenants.ts";
 import { memoryD1 } from "./d1.ts";
 import { T0 } from "./helpers.ts";
+import { seeder } from "./stats.ts";
 
 const NOW = new Date(T0);
 const DAY = 24 * 60 * 60 * 1000;
@@ -13,7 +17,7 @@ const A1: Actor = { type: "admin", id: "a1", device: "Mac・Chrome" };
 
 /** 施設 t1（スタッフ s1 が代表者）がある DB */
 function tenants() {
-  const { db, binding } = memoryD1();
+  const { db, hook, binding } = memoryD1();
   const iso = NOW.toISOString();
   db.prepare('INSERT INTO "tenant" ("id", "name", "slug", "createdAt") VALUES (?, ?, ?, ?)').run(
     "t1",
@@ -43,7 +47,16 @@ function tenants() {
       .prepare('SELECT "email", "status", "role", "inviterId" FROM "tenantInvitation" ORDER BY rowid')
       .all()
       .map((r) => Object.values(r).join(" "));
-  return { db, store: tenantStore(binding), memberships: membershipStore(binding), join, logs, invitations };
+  return {
+    db,
+    hook,
+    binding,
+    store: tenantStore(binding),
+    memberships: membershipStore(binding),
+    join,
+    logs,
+    invitations,
+  };
 }
 
 test("作成: 施設を作り、記録する", async () => {
@@ -226,4 +239,182 @@ test("スタッフの一覧は、参加した順に、名前と最後にログ�
       ["佐藤", "s2@example.jp", "member", later(3)],
     ],
   );
+});
+
+// ---------- 外れたスタッフと、使えない招待の情報を、1 年で消す（docs/data-retention.md「スタッフとサービス管理者」） ----------
+
+/** 夜の処理の時刻と、その 1 年前の日の 0 時（日本時間） */
+const NIGHT = new Date("2027-12-22T18:23:00.000Z");
+const YEAR_AGO = Date.parse("2026-12-22T15:00:00.000Z");
+/** 1 年前の境目から ms だけ後（負なら前）と、いまから days 日後 */
+const edge = (ms: number) => new Date(YEAR_AGO + ms).toISOString();
+const soon = (days: number) => new Date(NIGHT.getTime() + days * DAY).toISOString();
+
+/** 施設 t1（代表者 s1）と、停止した施設 t2 に、外れたスタッフと招待を置いて、夜の処理を動かす */
+function leaving() {
+  const f = tenants();
+  const { insert } = seeder(f.db);
+  const events: LogEvent[] = [];
+  insert("tenant", { id: "t2", name: "やま", slug: "t2", createdAt: "", disabledAt: edge(0) });
+  /** どの施設にも所属していないスタッフ。最後のログインは lastLoginAt */
+  const left = (id: string, lastLoginAt: string | null = edge(-1), createdAt = edge(-1)) =>
+    insert("staffUser", {
+      id,
+      name: `${id}の名前`,
+      email: `${id}@example.jp`,
+      emailVerified: 1,
+      createdAt,
+      updatedAt: createdAt,
+      lastLoginAt,
+    });
+  const invited = (id: string, email: string, status: string, expiresAt: string, over = {}) =>
+    insert("tenantInvitation", {
+      id,
+      organizationId: "t1",
+      email,
+      role: "member",
+      status,
+      expiresAt,
+      createdAt: "",
+      ...over,
+    });
+  const record = (id: string, over: Record<string, string>) =>
+    insert("auditLog", {
+      id,
+      actorId: "",
+      actorType: "staff",
+      action: "booking.create",
+      targetType: "booking",
+      targetId: "",
+      createdAt: edge(0),
+      ...over,
+    });
+  const ids = (table: string) =>
+    f.db
+      .prepare(`SELECT "id" FROM "${table}" ORDER BY "id"`)
+      .all()
+      .map((row) => String(row["id"]));
+  const sweep = (mode: "count" | "on" = "on", now = NIGHT) =>
+    eraseStaff(f.binding, mode, staffLine(now), (event) => events.push(event));
+  return { ...f, insert, left, invited, record, ids, sweep, events };
+}
+
+test("外れたスタッフは、最後のログインから 1 年たち、操作の記録も残っていなければ、パスキーごと消える。所属・招待中・90 日の確かめで止まっている人は消えない", async () => {
+  const f = leaving();
+  for (const id of ["外れた人", "一度もログインしていない人"]) f.left(id, id === "外れた人" ? edge(-1) : null);
+  f.insert("staffPasskey", {
+    id: "鍵",
+    publicKey: "k",
+    userId: "外れた人",
+    credentialID: "c",
+    counter: 0,
+    deviceType: "multiDevice",
+    backedUp: 1,
+  });
+  f.insert("staffAccount", {
+    id: "a",
+    accountId: "a",
+    providerId: "x",
+    userId: "外れた人",
+    createdAt: "",
+    updatedAt: "",
+  });
+  // 使えない招待と、ほかの人の招待・記録があっても、消える
+  f.invited("取り消し", "外れた人@example.jp", "canceled", soon(1), { inviterId: "外れた人" });
+  f.invited("期限切れ", "外れた人@example.jp", "pending", soon(0));
+  f.record("ほかの種類", { actorId: "外れた人", actorType: "member", targetId: "外れた人" });
+
+  const keeps = {
+    ログインが新しい: (id: string) => f.left(id, edge(0)),
+    ログインが無く最近作った: (id: string) => f.left(id, null, edge(0)),
+    操作の記録がある: (id: string) => (f.left(id), f.record(id, { actorId: id })),
+    解除した記録がある: (id: string) => (
+      f.left(id), f.record(id, { actorId: "s1", action: "staff.remove", targetType: "staff", targetId: id })
+    ),
+    招待中: (id: string) => (f.left(id), f.invited(id, `${id}@example.jp`, "pending", soon(1))),
+    // 施設を再開すれば、使える招待になる
+    停止した施設に招待中: (id: string) => (
+      f.left(id), f.invited(id, `${id}@example.jp`, "pending", soon(1), { organizationId: "t2" })
+    ),
+    // 参加したのは 1 年より前で、担当者なので、90 日の確かめで止まっている
+    止まっている担当者: (id: string) => (f.left(id), f.join(id, "member")),
+    ずっと使っていない代表者: (id: string) => (f.left(id), f.join(id, "owner")),
+    停止した施設の人: (id: string) => (f.left(id), f.join(id, "external", "t2")),
+  };
+  for (const [id, put] of Object.entries(keeps)) put(id);
+  assert.equal(
+    membershipState((await f.memberships.membership("止まっている担当者", "t1")) ?? assert.fail(), NIGHT),
+    "paused",
+  );
+
+  await f.sweep("count");
+  assert.deepEqual(f.events, [{ event: "staff.erase_counted", people: 2 }]);
+  assert.equal(f.ids("staffUser").length, Object.keys(keeps).length + 3);
+  await f.sweep();
+  assert.deepEqual(f.ids("staffUser"), [...Object.keys(keeps), "s1"].sort());
+  assert.deepEqual([f.ids("staffPasskey"), f.ids("staffAccount")], [[], []]);
+  assert.deepEqual(f.events.slice(1), [{ event: "staff.erased", people: 2 }]);
+  // 所属は 1 つも減らず、もう一度動かしても、だれも消えない
+  assert.equal(f.ids("tenantMember").length, 4);
+  await f.sweep();
+  assert.equal(f.events.length, 2);
+});
+
+test("消す直前に、また所属したスタッフは消えない", async () => {
+  const f = leaving();
+  f.left("外れた人");
+  f.hook.before = (sql) => {
+    if (sql.includes('DELETE FROM "staffUser"')) f.join("外れた人", "member");
+  };
+  await f.sweep();
+  assert.deepEqual([f.ids("staffUser"), f.events], [["s1", "外れた人"], []]);
+});
+
+test("招待は、参加済み・取り消し・期限切れのどれも、期限から 1 年で消える。1 年たたないものと、招待中のものは残り、参加した人の所属は変わらない", async () => {
+  const f = leaving();
+  f.join("s2", "member");
+  for (const status of ["accepted", "canceled", "rejected", "pending"]) {
+    f.invited(`${status} 前`, "s2@example.jp", status, edge(-1));
+    f.invited(`${status} 後`, "s2@example.jp", status, edge(0));
+  }
+  f.invited("招待中", "new@example.jp", "pending", soon(7));
+  const kept = ["accepted 後", "canceled 後", "pending 後", "rejected 後", "招待中"];
+  await f.sweep("count");
+  assert.equal(f.ids("tenantInvitation").length, 9);
+  await f.sweep();
+  assert.deepEqual(f.ids("tenantInvitation"), kept);
+  assert.deepEqual(f.events, [
+    { event: "invitation.erase_counted", people: 4 },
+    { event: "invitation.erased", people: 4 },
+  ]);
+  assert.deepEqual(
+    [f.ids("staffUser"), f.ids("tenantMember")],
+    [
+      ["s1", "s2"],
+      ["s1-t1", "s2-t1"],
+    ],
+  );
+});
+
+test("1 晩に消すのは、種類ごとに 50 件まで。古い順に消し、残りは次の日に消す", async () => {
+  const f = leaving();
+  const many = Array.from({ length: STAFF_ERASED + 5 }, (_, i) => `n${String(i).padStart(3, "0")}`);
+  for (const [i, id] of many.entries()) {
+    f.left(id, edge(-many.length + i));
+    f.invited(id, `${id}@example.jp`, "canceled", edge(-many.length + i));
+  }
+  await f.sweep();
+  assert.deepEqual(f.ids("staffUser"), [...many.slice(-5), "s1"]);
+  assert.deepEqual(f.ids("tenantInvitation"), many.slice(-5));
+  await f.sweep();
+  assert.deepEqual([f.ids("staffUser"), f.ids("tenantInvitation")], [["s1"], []]);
+});
+
+test("招待を消せなくても、スタッフは消し、失敗を伝える", async () => {
+  const f = leaving();
+  f.left("外れた人");
+  f.invited("古い", "x@example.jp", "canceled", edge(-1));
+  f.db.exec(`CREATE TRIGGER "broken" BEFORE DELETE ON "tenantInvitation" BEGIN SELECT RAISE(ABORT, 'だめ'); END`);
+  await assert.rejects(f.sweep(), /だめ/);
+  assert.deepEqual([f.ids("staffUser"), f.ids("tenantInvitation")], [["s1"], ["古い"]]);
 });

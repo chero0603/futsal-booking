@@ -3,11 +3,11 @@ import { createLogger } from "./infra/log.ts";
 import { handle } from "./app.ts";
 import { type Env, loadBindings } from "./config.ts";
 import { dateOf } from "./domain/jst.ts";
-import { eraseLine } from "./domain/retention.ts";
+import { eraseLine, staffLine } from "./domain/retention.ts";
 import { CSP_BASE, SECURITY_HEADERS } from "./http/headers.ts";
 import { cleanupIcons } from "./infra/icons.ts";
 import { cleanup } from "./infra/db/cleanup.ts";
-import { eraseCustomers } from "./infra/db/retention.ts";
+import { eraseCustomers, eraseStaff } from "./infra/db/retention.ts";
 import { recordCourtDays } from "./infra/db/court-days.ts";
 import { dispatch, EVERY_MINUTE } from "./infra/notification-outbox.ts";
 import { enqueueReminders } from "./infra/reminders.ts";
@@ -46,18 +46,24 @@ export default {
       });
       ctx.waitUntil(cleaned);
       ctx.waitUntil(recorded);
-      // 期限を過ぎたお客さんの情報を消す。途中で止められても（CPU の上限など）、ほかの処理が済んでいるように、終わるのを待ってから始める。
-      // 消し残しは、次の日に選び直す
+      // 期限を過ぎたお客さんの情報と、続けて、外れたスタッフ・使えない招待・停止した管理者の情報を消す。途中で止められても（CPU の上限
+      // など）、ほかの処理が済んでいるように、終わるのを待ってから始める。消し残しは、次の日に選び直す
       const mode = loadBindings(env)?.config.autoErase ?? "off";
       if (mode === "off") return;
-      ctx.waitUntil(
-        Promise.allSettled([cleaned, recorded])
-          .then(() => eraseCustomers(env.DB, mode, eraseLine(dateOf(now)), log.emit))
-          .catch(() => {
-            log.emit({ event: "customer.erase_failed" });
-            throw new Error("customer.erase_failed");
-          }),
-      );
+      const customers = Promise.allSettled([cleaned, recorded])
+        .then(() => eraseCustomers(env.DB, mode, eraseLine(dateOf(now)), log.emit))
+        .catch(() => {
+          log.emit({ event: "customer.erase_failed" });
+          throw new Error("customer.erase_failed");
+        });
+      const staff = Promise.allSettled([customers])
+        .then(() => eraseStaff(env.DB, mode, staffLine(now), log.emit))
+        .catch(() => {
+          log.emit({ event: "staff.erase_failed" });
+          throw new Error("staff.erase_failed");
+        });
+      ctx.waitUntil(customers);
+      ctx.waitUntil(staff);
     }
     if (controller.cron === "* * * * *") {
       const bindings = loadBindings(env);

@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type CustomerFilter, narrowedBy } from "../src/domain/customer.ts";
 import { awayDays } from "../src/domain/stats-details.ts";
-import { eraseLine } from "../src/domain/retention.ts";
-import { eraseCustomers } from "../src/infra/db/retention.ts";
+import { eraseLine, staffLine } from "../src/domain/retention.ts";
+import { eraseCustomers, eraseStaff } from "../src/infra/db/retention.ts";
 import { cleanup } from "../src/infra/db/cleanup.ts";
 import { recordCourtDays } from "../src/infra/db/court-days.ts";
 import { mailOutboxStore } from "../src/infra/db/mail-outbox.ts";
@@ -132,6 +132,15 @@ test("使われていないお客さんの情報を消すときは、数える�
       .map((row) => row["id"]),
     [id],
   );
+});
+
+test("外れたスタッフを消すときは、1 人ずつの所属・招待・操作の記録だけを引く。ほかの人の分は読まない", async () => {
+  const { binding, check } = await opened();
+  for (const mode of ["count", "on"] as const)
+    await check(mode, () => eraseStaff(binding, mode, staffLine(new Date("2026-12-23")), () => {}), [
+      "m|i|l",
+      "userId|email|actorId|targetId",
+    ]);
 });
 
 test("お客さんを 1 人引くときは、施設のほかのお客さんを読まない", async () => {
