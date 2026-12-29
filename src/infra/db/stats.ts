@@ -85,28 +85,30 @@ export const salesSql = (of: string) =>
 /**
  * 予約と申し込みの、受付済みと来なかった件数・売上の見込み・はじめての人の数。1 件も無ければ、行も無い。
  * person: 期間の予約と申し込みを 1 回だけ読んで、人ごとにまとめる。はじめての人は、受付済みがあり、取り込んだお客さんでも、取り込んだ予約の
- * ある人でもなく、期間より前に受付済みが無い人。期間が終わった後に入れた予約は見ない（後から取り込んでも、前の期間の数を変えない）
+ * ある人でもなく、期間より前に受付済みが無い人。期間が終わった後に入れた予約は見ない（後から取り込んでも、前の期間の数を変えない）。
+ * 情報を消した人の予約は、だれのものか分からず、施設に 1 つの、名前の無い行にまとまっている。はじめての来店だったかは、消したときに、その
+ * 1 件に付けた印（firstUntil。migrations/0026_erase_customer.sql）で数える
  */
 const USES = `WITH ${SPAN}, person AS (
   SELECT "n", "from", "until", "customerId", sum("status" = 'arrived') AS "arrived", sum("status" = 'noShow') AS "noShow",
-    sum(${salesSql("w")}) AS "sales" FROM (
-    SELECT s."n", s."from", s."until", b."customerId", b."status", b."price", b."cancelFee"
+    sum(${salesSql("w")}) AS "sales", sum("status" = 'arrived' AND "until" <= "firstUntil") AS "first" FROM (
+    SELECT s."n", s."from", s."until", b."customerId", b."status", b."price", b."cancelFee", b."firstUntil"
     FROM span s CROSS JOIN "booking" b ON b."tenantId" = ?1 AND b."startAt" >= s."from" AND b."startAt" < s."until"
     UNION ALL
-    SELECT s."n", s."from", s."until", v."customerId", v."status", v."price", v."cancelFee"
+    SELECT s."n", s."from", s."until", v."customerId", v."status", v."price", v."cancelFee", v."firstUntil"
     FROM span s CROSS JOIN "event" e ON e."tenantId" = ?1 AND e."startAt" >= s."from" AND e."startAt" < s."until"
     CROSS JOIN "eventEntry" v ON v."tenantId" = e."tenantId" AND v."eventId" = e."id"
   ) w GROUP BY "n", "customerId"
 )
 SELECT w."n", sum(w."arrived") AS "arrived", sum(w."noShow") AS "noShow", sum(w."sales") AS "sales",
-  sum(w."arrived" > 0 AND p."importId" IS NULL AND NOT EXISTS (
+  sum(CASE WHEN p."name" = '' THEN coalesce(w."first", 0) ELSE w."arrived" > 0 AND p."importId" IS NULL AND NOT EXISTS (
     SELECT 1 FROM "booking" x WHERE x."customerId" = p."id" AND x."tenantId" = ?1 AND x."createdAt" < w."until"
       AND (x."source" IS 'import' OR (x."status" = 'arrived' AND x."startAt" < w."from"))
   ) AND NOT EXISTS (
     SELECT 1 FROM "eventEntry" x CROSS JOIN "event" y ON y."id" = x."eventId"
     WHERE x."customerId" = p."id" AND x."tenantId" = ?1 AND x."createdAt" < w."until" AND x."status" = 'arrived'
       AND y."startAt" < w."from"
-  )) AS "newcomers"
+  ) END) AS "newcomers"
 FROM person w CROSS JOIN "customer" p ON p."id" = w."customerId" GROUP BY w."n"`;
 
 /** 中止していないイベントの、定員と、申し込んだ人数（取り消しを除き、来なかった人は入れる）の合計。1 つも無ければ、行も無い */

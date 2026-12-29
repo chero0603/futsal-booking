@@ -8,7 +8,6 @@ import {
   type AuditAction,
   type AuditFilter,
   isTargetType,
-  LOST_CUSTOMER_IDS,
   MEMBER_HISTORY_SIZE,
   type OwnAction,
   type TargetType,
@@ -16,7 +15,7 @@ import {
 } from "../../domain/audit.ts";
 import type { Emit } from "../../domain/log.ts";
 import { TENANT_ROLE_IDS } from "../../domain/tenant.ts";
-import { all, paged, pageRange } from "./rows.ts";
+import { all, flag, paged, pageRange } from "./rows.ts";
 
 const actionLabels = new Map<string, string>(Object.entries(AUDIT_ACTIONS).map(([action, v]) => [action, v.label]));
 
@@ -111,7 +110,7 @@ const tenantRow = historyRow.extend({
   targetId: z.string(),
   target: z.string().nullable(),
   role: z.enum(TENANT_ROLE_IDS).nullable(),
-  lost: z.enum(LOST_CUSTOMER_IDS).nullable(),
+  isGone: flag,
   detail: z.string().nullable(),
 });
 
@@ -181,7 +180,7 @@ export const auditLogStore = (db: D1Database) => ({
    * target は対象がスタッフか招待のときの名前（まだ参加していない人の招待なら、招待したアドレス。ほかの施設のスタッフだと
    * 分からないように、名前は引かない）で、分からなければ null。
    * サービス管理者がだれかと、その理由は読まない。申し込みの targetId には、開く画面のイベントの ID を付ける。
-   * lost は、対象のお客さんをもう開けないとき（退会すると、行の名前が空になる）。お客さんの名前と連絡先は返さない
+   * isGone は、対象のお客さんの行が、もう無いか。お客さんの名前と連絡先は返さない
    */
   ofTenant: async (tenantId: string, page: number) =>
     paged(
@@ -191,7 +190,7 @@ export const auditLogStore = (db: D1Database) => ({
             `SELECT l."action", l."actorType", a."name" AS "actor", l."targetType",
                coalesce(n."eventId" || '#e-', '') || l."targetId" AS "targetId",
                coalesce(t."name", nullif(u."name", ''), i."email") AS "target", i."role", l."device", l."detail", l."createdAt",
-               CASE WHEN l."targetType" <> 'customer' THEN NULL WHEN p."id" IS NULL THEN 'gone' WHEN p."name" = '' THEN 'left' END AS "lost"
+               l."targetType" = 'customer' AND p."id" IS NULL AS "isGone"
              FROM "auditLog" l
              LEFT JOIN "staffUser" a ON l."actorType" = 'staff' AND a."id" = l."actorId"
              LEFT JOIN "staffUser" t ON l."targetType" = 'staff' AND t."id" = l."targetId"

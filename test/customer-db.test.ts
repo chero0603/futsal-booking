@@ -559,7 +559,7 @@ test("前に予約した施設は、新しく予約した順に 3 つまで引�
   ]);
 });
 
-test("退会すると、どの施設のお客さんの行からも、名前・連絡先・会員の番号が消え、予約の記録だけが残る", async () => {
+test("退会すると、どの施設からも、お客さんの行が無くなる。スタッフが同じアドレスで入れた行も。予約とふさがりは、だれでもない行に付いて残る", async () => {
   const db = facilityDb();
   const { ownBookings, rows } = db;
   const taro = db.addUser("u1", "taro@example.jp");
@@ -569,14 +569,17 @@ test("退会すると、どの施設のお客さんの行からも、名前・�
   // t2 では、スタッフが同じアドレスで入れただけで、まだ会員と結んでいない
   const inT2 = { ...booking({ courtId: "Z" }), customer: { ...TARO, email: "taro@example.jp" } };
   await db.bookings.add("t2", inT2, log(), noMail, NOW);
-  const before = [rows("booking", "id", "customerId", "price", "code"), rows("courtUse", "bookingId")];
+  const kept = () => [rows("booking", "id", "courtId", "startAt", "price", "status"), rows("courtUse", "bookingId")];
+  const before = kept();
+  const [, [jiroRow] = []] = rows("customer", "id");
   db.db.exec(`DELETE FROM "user" WHERE "id" = 'u1'`);
   assert.deepEqual(customers(db), [
-    ["t1", null, null, "", ""],
     ["t1", "u2", "jiro@example.jp", TARO.name, TARO.phone],
+    ["t1", null, null, "", ""],
     ["t2", null, null, "", ""],
   ]);
-  assert.deepEqual([rows("booking", "id", "customerId", "price", "code"), rows("courtUse", "bookingId")], before);
+  assert.deepEqual(rows("booking", "customerId").flat(), ["nobody:t1", jiroRow, "nobody:t2"]);
+  assert.deepEqual(kept(), before);
   // 同じアドレスで登録し直しても、登録なしで確かめても、前の予約は戻らない
   for (const again of [db.addUser("u3", "taro@example.jp"), { userId: null, email: "taro@example.jp" }]) {
     assert.deepEqual([await ownBookings.upcoming(again, NOW), await ownBookings.past(again, NOW)], [[], []]);
@@ -606,11 +609,14 @@ test("退会すると、どの施設のお客さんの行からも、スタッ�
     db.db.exec(`DELETE FROM "user" WHERE "id" = 'u1'`);
     // アドレスを確かめていない会員なら、結んでいない行は、その人のものか分からないので残す
     const inOther = verified ? ["t2", null, "", ""] : ["t2", "taro@example.jp", ...KEPT];
-    assert.deepEqual(notes(db), [["t1", null, "", ""], ["t1", "jiro@example.jp", ...KEPT], inOther]);
+    assert.deepEqual(
+      new Set(notes(db).map((row) => row.join())),
+      new Set([["t1", null, "", ""], ["t1", "jiro@example.jp", ...KEPT], inOther].map((row) => row.join())),
+    );
   }
 });
 
-test("退会すると、だれか分かる値とキャンセル待ちが、まとめて消える。お客さんの行のほかの列と、ほかの人の行とキャンセル待ちは変わらない", async () => {
+test("予約の無い会員が退会すると、お客さんの行とキャンセル待ちが消え、何も残らない。ほかの人の行とキャンセル待ちは変わらない", async () => {
   const db = facilityDb();
   db.addUser("u1", "taro@example.jp");
   const id = await open(db, 19);
@@ -619,13 +625,9 @@ test("退会すると、だれか分かる値とキャンセル待ちが、ま�
   putCustomer(db.db, "other", { ...known, email: "jiro@example.jp" });
   for (const customerId of ["mine", "other"]) putWait(db.db, id, customerId);
   const all = () => db.db.prepare('SELECT * FROM "customer" ORDER BY "id"').all();
-  const [mine, other] = all();
+  const [, other] = all();
   db.db.exec(`DELETE FROM "user" WHERE "id" = 'u1'`);
-  const gone = { userId: null, email: null, name: "", phone: "", memberUntil: null, note: "", caution: "" };
-  assert.deepEqual(
-    all().map((row) => ({ ...row })),
-    [{ ...mine, ...gone }, { ...other }],
-  );
+  assert.deepEqual(all(), [other], "だれでもない行も作らない");
   assert.deepEqual(db.rows("eventWait", "customerId"), [["other"]]);
 });
 
@@ -637,9 +639,71 @@ test("確かめていないアドレスの会員が退会しても、同じア�
   await enter(db, 11, "taro@example.jp");
   db.db.exec('DELETE FROM "user"');
   assert.deepEqual(customers(db), [
-    ["t1", null, null, "", ""],
     ["t1", null, "taro@example.jp", TARO.name, TARO.phone],
+    ["t1", null, null, "", ""],
   ]);
+});
+
+// ---------- お客さんの行を消しても、予約は残る（docs/data-retention.md「退会」、migrations/0026_erase_customer.sql） ----------
+
+const USES = ["booking", "eventEntry", "courtUse"];
+const sizes = ({ rows }: Db) => USES.map((table) => rows(table, "id").length);
+/** 施設 t1 の、a・b の 2 人と、t2 の z。どの人にも、受付済み・取り消し・これからの予約と、イベントの申し込みがある */
+async function visited() {
+  const db = facilityDb();
+  const joined = await open(db, 19);
+  for (const [i, id] of ["a", "b"].entries()) {
+    putCustomer(db.db, id, { email: `${id}@example.jp`, phone: `0900000000${i}` });
+    const who = { ...TARO, name: id, phone: `0900000000${i}` };
+    const [arrived, canceled] = [
+      (await enter(db, 9 + i, `${id}@example.jp`, who)) ?? assert.fail(),
+      (await enter(db, 11 + i, `${id}@example.jp`, who)) ?? assert.fail(),
+      (await enter(db, 13 + i, `${id}@example.jp`, who, "AB")) ?? assert.fail(),
+    ];
+    await db.bookings.visit("t1", booked(arrived), { status: "arrived", cancelFee: null, detail: "" }, STAFF);
+    await db.bookings.cancel("t1", booked(canceled), 500, log(), null);
+    putEntry(db.db, joined, id, "arrived");
+  }
+  putCustomer(db.db, "z", { tenantId: "t2" });
+  await db.bookings.add("t2", booking({ courtId: "Z", customer: { ...TARO, name: "z", email: null } }), log(), noMail);
+  return db;
+}
+
+test("お客さんの行を、どの文で消しても、予約・申し込み・コートのふさがりは 1 件も減らず、ほかの人の行は変わらない", async () => {
+  const db = await visited();
+  const before = sizes(db);
+  assert.deepEqual(before, [7, 2, 8], "見本に、どの表の行もある");
+  const others = () =>
+    USES.slice(0, 2).map((table) => db.db.prepare(`SELECT * FROM "${table}" WHERE "customerId" = 'b'`).all());
+  const kept = others();
+  db.db.exec(`DELETE FROM "customer" WHERE "id" = 'a'`);
+  assert.deepEqual([sizes(db), others()], [before, kept]);
+  db.db.exec(`DELETE FROM "customer" WHERE "name" <> ''`);
+  assert.deepEqual(sizes(db), before, "残りを、まとめて消しても");
+  assert.deepEqual(new Set(db.rows("customer", "id").flat()), new Set(["nobody:t1", "nobody:t2"]), "施設に 1 行ずつ");
+  assert.deepEqual(db.db.prepare("PRAGMA foreign_key_check").all(), []);
+});
+
+test("だれでもない行は、消せず、変えられない。施設ごと消すときだけ、予約と一緒に消え、ほかの施設のものは残る", async () => {
+  const db = await visited();
+  db.db.exec(`DELETE FROM "customer"`);
+  const before = [...sizes(db), db.db.prepare('SELECT * FROM "customer"').all()];
+  for (const sql of [
+    `DELETE FROM "customer" WHERE "id" = 'nobody:t1'`,
+    `DELETE FROM "customer"`,
+    `UPDATE "customer" SET "name" = '山田'`,
+    `UPDATE "customer" SET "email" = 'a@example.jp' WHERE "tenantId" = 't1'`,
+    `UPDATE "customer" SET "id" = 'someone' WHERE "tenantId" = 't1'`,
+  ]) {
+    assert.throws(() => db.db.exec(sql), /nobody/, sql);
+    assert.deepEqual([...sizes(db), db.db.prepare('SELECT * FROM "customer"').all()], before, sql);
+  }
+  db.db.exec(`DELETE FROM "tenant" WHERE "id" = 't1'`);
+  assert.deepEqual([db.rows("customer", "id"), sizes(db)], [[["nobody:t2"]], [1, 0, 1]]);
+  // お客さんがいるままの施設も、残さずに消える
+  const open = await visited();
+  open.db.exec(`DELETE FROM "tenant" WHERE "id" = 't1'`);
+  assert.deepEqual([open.rows("customer", "id"), sizes(open)], [[["z"]], [1, 0, 1]]);
 });
 
 test("審査用の人（審査用のコードで確かめたアドレスの人）が予約できるのは、審査用の施設だけ。会員は、書き込むときのアドレスで見分ける", async () => {
@@ -809,8 +873,10 @@ const contents = ({ db }: Db) =>
       .sort(),
   );
 
-test("退会すると、始まる前の予約と申し込みは、スタッフが同じアドレスで入れたものも取り消しになり、キャンセル料と一緒に残る。使っている最中の予約は、取り消さずに残し、名前と連絡先だけを消す", async () => {
+test("退会すると、始まる前の予約と申し込みは、スタッフが同じアドレスで入れたものも取り消しになり、キャンセル料と一緒に残る。使っている最中の予約は、取り消さずに残す。どれも、だれのものか分からなくなる", async () => {
   const { db, taro, using, court, byStaff, entry } = await remaining();
+  // 受付番号は、退会すると消えるので、先に控える
+  const codes = [...db.rows("booking", "id", "code"), ...db.rows("eventEntry", "id", "code")];
   assert.equal(await leave(db, taro), true);
   assert.deepEqual(db.rows("user"), []);
   const facts = async (tenantId: string, id: string) => {
@@ -843,8 +909,7 @@ test("退会すると、始まる前の予約と申し込みは、スタッフ�
       `entry.cancel,${entry.id},member,u1,,キャンセル料 500円`,
     ]),
   );
-  const codes = [...db.rows("booking", "status", "code"), ...db.rows("eventEntry", "status", "code")];
-  const canceled = codes.filter(([status]) => status === "canceled").map(([, code]) => `取り消し ${String(code)}`);
+  const canceled = codes.filter(([id]) => id !== using).map(([, code]) => `取り消し ${String(code)}`);
   assert.deepEqual(
     new Set(db.rows("mailOutbox", "to", "subject").map((row) => row.join())),
     new Set([...canceled, "退会"].map((subject) => `taro@example.jp,${subject}`)),
@@ -937,9 +1002,13 @@ test("退会の途中のどこで失敗しても、会員も予約も、何も�
   const before = contents(db);
   for (const at of [
     'DELETE ON "user"',
-    'UPDATE ON "customer"',
+    'DELETE ON "customer"',
+    'INSERT ON "customer"',
     'UPDATE ON "booking"',
     'UPDATE ON "eventEntry"',
+    // 人の情報を消した後の、取り消し
+    `UPDATE ON "booking" WHEN new."status" = 'canceled'`,
+    `UPDATE ON "eventEntry" WHEN new."status" = 'canceled'`,
     'DELETE ON "courtUse"',
     `INSERT ON "auditLog" WHEN new."action" = 'entry.cancel'`,
     `INSERT ON "mailOutbox" WHEN new."subject" = '退会'`,
@@ -1146,6 +1215,19 @@ test("名簿から取り込んだ人をまとめても、その回を取り消�
   }
 });
 
+test("2 人をまとめると、登録した日は、新しいほうになる（名簿に入れたばかりの人が、長く使っていない人に見えないため）", async () => {
+  for (const [a, b] of [
+    ["2026-01-01", "2026-12-01"],
+    ["2026-12-01", "2026-01-01"],
+  ] as const) {
+    const db = facilityDb();
+    putCustomer(db.db, "a", { createdAt: a });
+    putCustomer(db.db, "b", { createdAt: b });
+    assert.equal(await merge(db), true);
+    assert.deepEqual(db.rows("customer", "id", "createdAt"), [["a", "2026-12-01"]]);
+  }
+});
+
 test("取り込んだ予約のある人をまとめても、その回の取り消しで、取り込んだ予約だけが取り消しになる。残った人と、ほかの予約はそのまま", async () => {
   const db = facilityDb();
   putCustomer(db.db, "a", { email: "a@example.jp" });
@@ -1176,7 +1258,6 @@ test("見ている間に、どちらかの名前・連絡先・期限・メモ�
     [
       ...["name", "phone", "email", "memberUntil", "note", "caution"].map((column) => `"${column}" = 'x'`),
       `"userId" = 'u1'`,
-      `"name" = '', "phone" = '', "email" = NULL`,
     ].map((sql) => set(id, sql)),
   );
   for (const sql of [

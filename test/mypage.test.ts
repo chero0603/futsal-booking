@@ -1016,6 +1016,8 @@ test("取り消したことは、退会の前の確かめたアドレスに、�
   const [single] = await sent(async () => tab.post(path, { terms: termsOf((await tab.get(path)).text) }));
   // 同じ枠を取り直して、退会で取り消す
   const [first, second] = [await reserve(19, 21), await reserve(10, 11, { price: 2000 })];
+  // 受付番号は、退会すると消える
+  const codes = new Map(rows(app, "booking", "id", "code").map(([id, code]) => [id, String(code)]));
   const mails = await sent(confirm);
   assert.deepEqual(new Set(mails.map(({ to }) => to)), new Set(["taro@example.jp"]));
   assert.deepEqual(mails.map(({ subject }) => subject).sort(), [
@@ -1023,8 +1025,7 @@ test("取り消したことは、退会の前の確かめたアドレスに、�
     "【テスト会員】予約を取り消しました",
     "【テスト会員】退会が完了しました",
   ]);
-  const codeOf = (id: string) =>
-    String(rows(app, "booking", "id", "code").find(([found]) => found === id)?.[1]).replace(/^(\d{4})/, "$1 ");
+  const codeOf = (id: string) => (codes.get(id) ?? "").replace(/^(\d{4})/, "$1 ");
   const textOf = (id: string) => mails.find(({ text }) => text.includes(codeOf(id)))?.text;
   assert.equal(textOf(first)?.replace(codeOf(first), codeOf(byHand)), single?.text);
   assert.match(
@@ -1146,8 +1147,7 @@ test("退会の案内: ログインしていなくても開け、サービスの
     assert.match(deleted, part);
   // 同じく「残すもの」
   for (const part of [
-    /予約とイベントの申し込みの記録（日時・コート・料金・キャンセル料・受付番号など。取り消したものも）：[^：]*期限を決めずに/,
-    /チーム名と、施設のスタッフが予約に書いたメモは、書かれたまま残ります/,
+    /予約とイベントの申し込みの記録（日時・コート・料金・キャンセル料・人数・状態。取り消したものも）：施設の記録として残ります。お名前・連絡先・チーム名・メモ・受付番号は消えるので、このサービスの記録だけでは、だれのものか分かりません。/,
     /会員のものと分からないお名前と連絡先（[^）]*）：期限を決めずに残ります。施設のスタッフがお客さんについて書いたメモも同じです。/,
     /予約した施設が、退会の前に書き出したお客さんの一覧のファイル（お名前・電話番号・メールアドレス・メンバーの期限・来店の回数など）：施設が持っているので、このサービスからは消せません。/,
     /操作の記録（[^）]*）：365日/,

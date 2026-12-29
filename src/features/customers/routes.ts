@@ -115,7 +115,7 @@ const DONE_NOTICES = new Map([
   ["differ", "電話番号もメールアドレスも違う 2 人は、まとめられません。"],
 ]);
 
-/** URL のお客さんを開いて、run に進む。ほかの施設のお客さんと、退会した人と、いない人は 404 */
+/** URL のお客さんを開いて、run に進む。ほかの施設のお客さんと、いない人（情報を消した人も）は 404 */
 const onCustomer = (run: (c: C, o: OpenedFacility, customer: Customer) => Response | Promise<Response>) =>
   opened(async (c, o) => {
     const customer = await c.var.store.customers.find(o.tenant.id, c.req.param("customerId") ?? "");

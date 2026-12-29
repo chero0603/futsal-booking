@@ -408,6 +408,33 @@ test("やり直している間に、会員がアドレスを変えたら、前�
   assert.equal(o.sent.length, 1);
 });
 
+test("お客さんの行を消したら、送信待ちのお知らせは、送らずに消える。送っている途中なら、送れなくても、やり直さない。ほかの人の分は届く", async (t) => {
+  const other = { ...TARO, name: "鈴木 花子", email: "hanako@example.jp" };
+  const erase = (o: Awaited<ReturnType<typeof booked>>) =>
+    o.db.prepare(`DELETE FROM "customer" WHERE "email" = ?`).run(TARO.email);
+  for (const isSending of [false, true]) {
+    const o = await booked(t);
+    assert.ok(await o.bookings.add("t1", booking({ courtId: "B", customer: other }), log(), noMail));
+    o.at(18);
+    await o.enqueue();
+    assert.equal(o.queued(), 2);
+    if (isSending)
+      o.mailer.before = () => {
+        erase(o);
+        o.mailer.before = () => {};
+        throw new Error("つながらない");
+      };
+    else erase(o);
+    for (const minute of [1, 6, 11]) {
+      o.at(18, minute);
+      await o.cron();
+    }
+    assert.deepEqual([o.sent.map(({ to }) => to), o.queued()], [[other.email], 0], `送っている途中 ${isSending}`);
+    assert.equal(o.marks()[0], null, "知らせた記録も残らない");
+    t.mock.timers.reset();
+  }
+});
+
 test("送っている途中でアドレスが変わっても、2 通めは送らない", async (t) => {
   const o = await booked(t);
   o.at(18);

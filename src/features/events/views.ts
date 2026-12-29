@@ -155,14 +155,14 @@ ${v.scope}
 <a class="btn btn-plain" href="${v.back}">やめる</a>
 </form>`;
 
-/** 1 件の申し込み。cancel は、取り消す画面（もう取り消せなければ null） */
+/** 1 件の申し込み。code は、受付番号（情報を消したお客さんなら null）、cancel は、取り消す画面（もう取り消せなければ null） */
 type Entry = Visits & {
   name: string;
   caution: string;
   phone: string;
   people: string;
   price: string;
-  code: string;
+  code: string | null;
   cancel: string | null;
 };
 const entryRow = (v: Entry) => html`<li id="e-${v.id}"${v.state ? html` class="done"` : ""}>
@@ -170,7 +170,7 @@ const entryRow = (v: Entry) => html`<li id="e-${v.id}"${v.state ? html` class="d
 <span>${v.phone}</span>
 <span>${v.people}</span>
 <span class="price">${v.price}</span>
-<span><small>受付番号</small> <span class="keep">${v.code}</span></span>
+<span>${v.code ? html`<small>受付番号</small> <span class="keep">${v.code}</span>` : ""}</span>
 ${visitForm(v, v.cancel)}
 </li>`;
 

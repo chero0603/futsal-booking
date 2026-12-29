@@ -294,7 +294,7 @@ await step(
 );
 
 await step(
-  "「すべて取り消して退会する」を 1 回押すと、枠が空き、取り消しと退会のメールが届く。施設のお客さんの行から、名前・電話番号・メールアドレス・会員の番号・メンバーの期限が消え、予約の記録だけが残る",
+  "「すべて取り消して退会する」を 1 回押すと、枠が空き、取り消しと退会のメールが届く。施設のお客さんの行は無くなり、だれのものか分からない予約の記録だけが残る",
   async () => {
     const id = userId(MEMBER);
     const rowsOf = () => q('SELECT "id" FROM "customer" WHERE "userId" = ? OR "email" = ?', id, MEMBER);
@@ -307,10 +307,17 @@ await step(
     await wide.waitForURL(`${B}/login?done=deleted`);
     assert.equal(userId(MEMBER), undefined);
     assert.deepEqual(rowsOf(), []);
-    for (const customer of customers)
+    for (const customer of customers) assert.equal(one('SELECT 1 FROM "customer" WHERE "id" = ?', customer), undefined);
+    for (const { id: booking } of [...Object.values(mine), last])
       assert.deepEqual(
-        { ...one('SELECT "userId", "email", "name", "phone", "memberUntil" FROM "customer" WHERE "id" = ?', customer) },
-        { userId: null, email: null, name: "", phone: "", memberUntil: null },
+        {
+          ...one(
+            `SELECT p."name", p."phone", p."email", b."teamName", b."memo", b."code" FROM "booking" b
+             JOIN "customer" p ON p."id" = b."customerId" WHERE b."id" = ?`,
+            booking,
+          ),
+        },
+        { name: "", phone: "", email: null, teamName: "", memo: "", code: booking },
       );
     for (const [booking, fee] of [
       [mine.hatoba, 4000],
@@ -328,14 +335,14 @@ await step(
 
     const { page } = await openAs(browser, STAFF, WIDE);
     await page.goto(`${B}/staff/t/hatoba/schedule?date=${yesterday}`);
-    await page.getByRole("link", { name: /退会したお客さん/ }).click();
-    await heading(page, "退会したお客さん");
-    assert.doesNotMatch(await page.content(), /波戸|0904444|hatoba-member/);
+    await page.getByRole("link", { name: /情報を消したお客さん/ }).click();
+    await heading(page, "情報を消したお客さん");
+    assert.doesNotMatch(await page.content(), /波戸|0904444|hatoba-member|受付番号/);
     // 取り消した予約は、台帳の、その日の表の下から開く
     await page.goto(`${B}/staff/t/hatoba/schedule?date=${near}`);
-    await page.getByRole("link", { name: "21:00〜22:00 Aコート 退会したお客さん キャンセル料 4,000円" }).click();
+    await page.getByRole("link", { name: "21:00〜22:00 Aコート 情報を消したお客さん キャンセル料 4,000円" }).click();
     await page.waitForURL(`${B}/staff/t/hatoba/bookings/${mine.hatoba.id}#*`);
-    await heading(page, "退会したお客さん");
+    await heading(page, "情報を消したお客さん");
     assert.match(await textOf(page.locator("main")), /取り消した予約です。キャンセル料は、4,000円です。/);
   },
 );

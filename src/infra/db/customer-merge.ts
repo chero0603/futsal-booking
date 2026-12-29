@@ -57,7 +57,7 @@ const twinRow = z.object({
   owner: z.string().nullable(),
   emailUsed: flag,
 });
-/** a と b のうち、いまいる人（この順）。退会した人と、ほかの施設の人は入れない */
+/** a と b のうち、いまいる人（この順）。情報を消した人の行（名前が空）と、ほかの施設の人は入れない */
 export async function findPair(db: D1Database, tenantId: string, a: string, b: string): Promise<Twin[]> {
   const found = await all(
     db
@@ -160,10 +160,12 @@ export async function mergeCustomers(
          AND "eventId" IN (${enteredBy("?4")})`,
       kept.id,
     ),
-    // bySelf を 1 にしない（スタッフが入れた名前が、本人の予約の画面に入る）。回は、取り消したときに「はじめての人」に数えないために引き継ぐ
+    // bySelf を 1 にしない（スタッフが入れた名前が、本人の予約の画面に入る）。登録した日は、新しいほうにする（古いほうを残すと、名簿に入れた
+    // ばかりの人が、長く使っていない人に見える）。回は、取り消したときに「はじめての人」に数えないために引き継ぐ
     run(
       `UPDATE "customer" SET "name" = ?5, "phone" = ?6, "email" = ?7, "memberUntil" = ?8, "note" = ?9, "caution" = ?10,
          "byStaff" = 1, "bySelf" = "bySelf" AND "name" = ?5 AND "phone" = ?6, "asImported" = 0,
+         "createdAt" = max("createdAt", (SELECT "createdAt" FROM "customer" WHERE "tenantId" = ?1 AND "id" = ?2)),
          "importId" = coalesce("importId", (SELECT "importId" FROM "customer" WHERE "tenantId" = ?1 AND "id" = ?2))
        WHERE "tenantId" = ?1 AND "id" = ?4 AND ${GONE} IS NOT NULL`,
       kept.id,

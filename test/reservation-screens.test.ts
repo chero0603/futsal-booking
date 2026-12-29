@@ -567,28 +567,28 @@ test("予約が残っている会員が退会の画面を開くと、1 件ごと
   addStaff(app, "s1", OWNER, "t1", "member");
   const staff = await staffTab(app, OWNER);
   const { text } = await staff.get(`${TOP}/schedule?date=${FRIDAY}`);
-  assert.deepEqual(canceledOn(text), ["19:00〜21:00 Aコート 退会したお客さん キャンセル料 8,000円"]);
+  assert.deepEqual(canceledOn(text), ["19:00〜21:00 Aコート 情報を消したお客さん キャンセル料 8,000円"]);
   const [href = ""] = names(text, /<li id="c-[^"]*"><a href="([^"#]*)/g);
   assert.match(
     plain((await staff.get(href)).text),
-    /退会したお客さん .*取り消した予約です。キャンセル料は、8,000円です。/,
+    /情報を消したお客さん .*取り消した予約です。キャンセル料は、8,000円です。/,
   );
 });
 
-test("使っている最中の予約は、取り消さないことと、記録が残って名前と連絡先が消えることを画面に出して、取り消さずに退会する", async (t) => {
+test("使っている最中の予約は、取り消さないことと、だれのものか分からない記録が残ることを画面に出して、取り消さずに退会する", async (t) => {
   const { app, tab } = await opened(t);
   addStaff(app, "s1", OWNER, "t1", "member");
   const id = await enter(app, "2026-12-23", 14, 15);
   const page = await tab.get(LEAVE);
   assert.deepEqual(leaving(page.text), [["使っている最中の予約", "2026年12月23日（水） 14:00〜15:00 うみ・Aコート"]]);
-  assert.match(page.text, /<p>この予約は、取り消しません。施設には記録が残り、お名前と連絡先は消します。<\/p>/);
+  assert.match(page.text, /<p>この予約は、取り消しません。施設には、だれのものか分からない形で、記録が残ります。<\/p>/);
   assert.doesNotMatch(plain(page.text), /キャンセル料(：|の合計)/);
   assert.deepEqual(screen(page).actions, [`${LEAVE} 退会する`], "取り消す予約は無い");
   assert.equal((await tab.post(LEAVE, sentBy(page.text))).location, "/login?done=deleted");
   assert.deepEqual(rows(app, "booking", "id", "status", "cancelFee"), [[id, "booked", null]]);
-  assert.deepEqual(rows(app, "customer", "name", "phone", "email"), [["", "", null]]);
+  assert.deepEqual(rows(app, "customer", "id"), [["nobody:t1"]]);
   const staff = await staffTab(app, OWNER);
-  assert.match(plain((await staff.get(TOP)).text), /14:00〜15:00 Aコート 退会したお客さん/);
+  assert.match(plain((await staff.get(TOP)).text), /14:00〜15:00 Aコート 情報を消したお客さん/);
 });
 
 test("退会の途中で、ほかの端末やスタッフが予約を入れたら、1 件も取り消さずに退会を止めて、増えた予約も見せる", async (t) => {
@@ -654,34 +654,44 @@ test("退会で取り消すのは、本人の予約だけ。確かめていな�
   assert.equal((await guest.get("/account/delete")).location, "/login");
 });
 
-test("退会すると、施設のお客さんの行から名前と連絡先が消え、台帳と「今日」には「退会したお客さん」と出る", async (t) => {
+test("退会すると、施設からお客さんの行が消え、台帳と「今日」には「情報を消したお客さん」と出て、チーム名・メモ・受付番号は出ない", async (t) => {
   const { app, tab } = await opened(t);
   addStaff(app, "s1", OWNER, "t1", "member");
   const id = (await book(tab, { teamName: "みなとFC" })).split("/").at(-1) ?? "";
   t.mock.timers.setTime(timeOf(FRIDAY, h(21)).getTime());
   await signIn(app, tab);
-  const before = rows(app, "booking");
+  app.db.exec(`UPDATE "booking" SET "memo" = 'ビブスを貸す'`);
+  const [[code = "", shareKey] = []] = rows(app, "booking", "code", "shareKey");
+  const staff = await staffTab(app, OWNER);
+  const shown = async () => {
+    const [panel, today] = [await staff.get(`${TOP}/bookings/${id}`), await staff.get(TOP)];
+    return { panel: panel.text, today: today.text };
+  };
+  const kept = await shown();
+  assert.match(facts(kept.panel).join(), /チーム名: みなとFC,.*受付番号: \d{4} \d{4},メモ: ビブスを貸す/);
+  assert.match(plain(kept.today), /みなとFC .*受付番号 \d{4} \d{4}/);
   assert.match(
     (await tab.get("/account/delete")).text,
-    /<li>予約とイベントの申し込みの記録（日時・コート・料金・[^<]*お名前・電話番号・メールアドレスの欄は空になります。チーム名と、施設のスタッフが予約に書いたメモは、書かれたまま残ります。<\/li>/,
+    /<li>予約とイベントの申し込みの記録（日時・コート・料金・キャンセル料・人数・状態。取り消したものも）：施設の記録として残ります。お名前・連絡先・チーム名・メモ・受付番号は消えるので、このサービスの記録だけでは、だれのものか分かりません。<\/li>/,
   );
   assert.equal((await pressLeave(tab)).location, "/login?done=deleted");
-  assert.deepEqual(rows(app, "customer", "userId", "email", "name", "phone"), [[null, null, "", ""]]);
-  assert.deepEqual(rows(app, "booking"), before);
+  assert.deepEqual(rows(app, "customer", "id", "userId", "email", "name", "phone"), [
+    ["nobody:t1", null, null, "", ""],
+  ]);
 
-  const staff = await staffTab(app, OWNER);
-  const panel = await staff.get(`${TOP}/bookings/${id}`);
-  assert.match(panel.text, /<h2[^>]*>退会したお客さん<\/h2>/);
-  assert.deepEqual(facts(panel.text).slice(0, 4), [
+  const { panel, today } = await shown();
+  assert.match(panel, /<h2[^>]*>情報を消したお客さん<\/h2>/);
+  assert.deepEqual(facts(panel).slice(0, 4), [
     "日時: 2026年12月25日（金） 19:00〜21:00",
     "コート: Aコート",
-    "チーム名: みなとFC",
     "料金: 16,000円（一般）",
   ]);
-  assert.match(cells(panel.text).join(" "), /退会したお客さん/);
-  const today = await staff.get(TOP);
-  assert.match(plain(today.text), /退会したお客さん みなとFC/);
-  assert.doesNotMatch(panel.text + today.text, /山田|0901111|taro@/);
+  assert.match(cells(panel).join(" "), /情報を消したお客さん/);
+  assert.match(plain(today), /情報を消したお客さん/);
+  assert.doesNotMatch(panel + today, /山田|0901111|taro@|みなと|ビブス|受付番号/);
+  for (const [key, text] of Object.entries({ panel, today }))
+    for (const secret of [code, shareKey].filter(Boolean).map(String))
+      assert.ok(!plain(text).replaceAll(" ", "").includes(secret), key);
 
   // 同じアドレスでもう一度会員になっても、前の予約は見えない
   addMember(app, { id: "u9" });

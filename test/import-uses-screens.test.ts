@@ -1464,7 +1464,7 @@ test("会員のお客さんの、取り込んだ予約は、本人の予約の�
   assert.match(plain((await mine.get("/reservations")).text), /1月5日（火） 19:00〜21:00/);
 });
 
-test("使っている最中に会員が退会した予約は、同じ表をもう一度送っても、内容が違うと知らせない。日時・コート・料金・チーム名・メモのどれかが違えば、今までどおり知らせる", async (t) => {
+test("使っている最中に会員が退会した予約は、同じ表をもう一度送っても、内容が違うと知らせない。日時・コート・種類・料金のどれかが違えば知らせ、消したチーム名とメモは、違っても知らせない", async (t) => {
   const { app, tab } = await manager(t);
   addMember(app, { email: "taro@example.jp" });
   const own = { name: "山田 太郎", phone: "0311112222", email: "taro@example.jp", team: "海", price: "8,000円" };
@@ -1488,16 +1488,13 @@ test("使っている最中に会員が退会した予約は、同じ表をも�
   };
   assert.deepEqual(await told(), [0, []], "退会する前");
   app.db.exec(`DELETE FROM "user" WHERE "id" = 'u1'`);
-  assert.ok(rows(app, "customer", "name").flat().includes(""), "お客さんの行から、名前が消えている");
+  assert.deepEqual(rows(app, "booking", "teamName", "memo")[0], ["", ""], "予約から、チーム名とメモが消えている");
   assert.deepEqual(await told(), [0, []], "同じ内容");
-  for (const over of [
-    { start: "18:00" },
-    { court: "Bコート" },
-    { price: "7,000円" },
-    { team: "山" },
-    { memo: "はじめて" },
-  ])
+  for (const over of [{ start: "18:00" }, { court: "Bコート" }, { price: "7,000円" }])
     assert.deepEqual(await told(over), [1, ["2"]], JSON.stringify(over));
-  // 退会していない人の予約は、お客さんが違えば知らせる
-  assert.deepEqual(await told({ name: "鈴木 一郎" }, 1), [1, ["3"]]);
+  for (const over of [{ team: "山" }, { memo: "はじめて" }, { name: "鈴木 一郎" }]) {
+    assert.deepEqual(await told(over), [0, []], JSON.stringify(over));
+    // 退会していない人の予約は、違えば知らせる
+    assert.deepEqual(await told(over, 1), [1, ["3"]], JSON.stringify(over));
+  }
 });

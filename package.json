@@ -17,7 +17,7 @@
     "check:secrets": "secretlint \"**/*\"",
     "prepare": "git config core.hooksPath .githooks",
     "deploy": "node kit/deploy-check.mjs && wrangler d1 migrations apply DB --remote && wrangler deploy && git tag -f deployed && git push --force origin refs/tags/deployed",
-    "check:static": "biome ci . && oxlint && tsc --noEmit && tsc --noEmit -p test && tsc --noEmit -p app && tsc --noEmit -p app/test",
+    "check:static": "biome ci . && oxlint && node scripts/check-sql.mjs && tsc --noEmit && tsc --noEmit -p test && tsc --noEmit -p app && tsc --noEmit -p app/test",
     "check:fast": "npm run -s check:static && npm run -s check:secrets",
     "mutation": "node kit/analyze-mutation.mjs"
   },

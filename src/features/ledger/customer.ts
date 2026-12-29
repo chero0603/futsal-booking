@@ -13,7 +13,7 @@ type Origin = Awaited<ReturnType<C["var"]["store"]["bookings"]["find"]>>;
 type Own = { name: string; phone: string; email: string | null };
 const isSameName = (name: string | undefined, own: Own) => bareName(name ?? "") === bareName(own.name);
 /**
- * もとの人に電話番号が無く、名前がもとのままか。欄に入れた番号は、その人のものとする（はじめて番号を聞いたところ）。退会した人の予約は、
+ * もとの人に電話番号が無く、名前がもとのままか。欄に入れた番号は、その人のものとする（はじめて番号を聞いたところ）。情報を消した人の予約は、
  * 名前も無く、だれのものか分からないので、当てはまらない
  */
 const isFirstPhone = (name: string | undefined, own: Own) => !own.phone && own.name !== "" && isSameName(name, own);
@@ -31,8 +31,8 @@ function withoutStale({ name, matched, teamName, filledTeam, copiedTeam }: Value
 
 /**
  * 番号の無い人の予約の複製で、名前を別の人に直したときに、もとの人のチーム名を消す。番号からは、もとの人のものと分からないので、番号が
- * 空のときも、読めないときも、ここを通す。copiedTeam は、開いたときに、もとの予約から入れたチーム名（もとの人に番号があるか、退会
- * していれば空）。もとの予約のいまのチーム名とは比べない（開いた後に、ほかの人が変えていることがある）。消すのは 1 回だけで、入れ直した
+ * 空のときも、読めないときも、ここを通す。copiedTeam は、開いたときに、もとの予約から入れたチーム名（もとの人に番号があるか、情報を
+ * 消してあれば空）。もとの予約のいまのチーム名とは比べない（開いた後に、ほかの人が変えていることがある）。消すのは 1 回だけで、入れ直した
  * ものは残す
  */
 function withoutOwn(sent: Values, own: Origin): Values {

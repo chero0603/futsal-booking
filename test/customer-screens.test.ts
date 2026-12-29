@@ -244,7 +244,7 @@ test("見ている間に人が減って、続きのページが空になった�
   assert.match(lead((await tab.get(`${LIST}?page=2`)).text), /^お客さんは、まだいません。/);
 });
 
-test("メンバー・今月で期限が切れる・60 日来ていない・注意あり で絞り込める。退会した人は出ない", async (t) => {
+test("メンバー・今月で期限が切れる・60 日来ていない・注意あり で絞り込める。情報を消した人は出ない", async (t) => {
   const { app, tab } = await opened(t);
   // 期限: きのう・今日・月の終わり・来月
   put(app, "きのうまで", { until: "2026-12-22" });
@@ -318,7 +318,7 @@ test("メンバー・今月で期限が切れる・60 日来ていない・注�
     const note = "「受付」を付けた予約とイベントの日から数えます。一度も付けていない人は、入れていません。";
     assert.equal(found.text.includes(note), label === "60 日来ていない");
   }
-  app.db.exec('DELETE FROM "customer"');
+  app.db.exec(`DELETE FROM "customer" WHERE "name" <> ''`);
   for (const [name, text] of [
     ["member", "メンバーは、いません。"],
     ["lapsed", "60 日来ていないお客さんは、いません。"],
@@ -1068,13 +1068,13 @@ test("メモを確かめてから書き込むまでに変わったときも、�
   for (const { sql, status, left } of [
     { sql: `UPDATE "customer" SET "note" = 'ほかの人のメモ'`, status: 400, left: ["ほかの人のメモ", ""] },
     { sql: `UPDATE "customer" SET "caution" = '大声'`, status: 302, left: ["自分のメモ", "大声"] },
-    { sql: `UPDATE "customer" SET "name" = '', "phone" = ''`, status: 404, left: ["", ""] },
+    { sql: 'DELETE FROM "customer"', status: 404, left: undefined },
   ]) {
     const { app, tab } = await opened(t);
     const path = await add(tab);
     beforeBatch(app, 'SET "note"', () => app.db.exec(sql));
     assert.equal((await writeNote(tab, path, mine)).status, status, sql);
-    assert.deepEqual(notes(app), [left], sql);
+    assert.deepEqual(notes(app), left ? [left] : [], sql);
     assert.equal(audit(app).length, status === 302 ? 2 : 1, sql);
     t.mock.timers.reset();
   }
@@ -1309,7 +1309,7 @@ test("予約を入れる欄で、選んだ人の名前か電話番号を別の�
     ["山田 花子", PHONE, null, null],
   ]);
   // 欄を開いている間に退会した人のアドレスも、残さない
-  app.db.exec(`UPDATE "customer" SET "name" = '', "phone" = '', "email" = NULL WHERE "email" IS NOT NULL`);
+  app.db.exec('DELETE FROM "customer" WHERE "email" IS NOT NULL');
   assert.equal(emailOf(await change(page, {})), "");
 });
 
@@ -1449,7 +1449,7 @@ test("見ている間に情報が変わっていたら、上書きせずに、�
 test("確かめてから書き込むまでの間に変わったときも、上書きしない。その間に退会した人は、見つからない", async (t) => {
   for (const [sql, status] of [
     [`UPDATE "customer" SET "phone" = '09099999999'`, 400],
-    [`UPDATE "customer" SET "phone" = '', "name" = '', "email" = NULL, "memberUntil" = NULL`, 404],
+    ['DELETE FROM "customer"', 404],
   ] as const) {
     const { app, tab } = await opened(t);
     const path = await add(tab);

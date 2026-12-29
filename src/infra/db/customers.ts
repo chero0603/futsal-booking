@@ -186,7 +186,7 @@ async function changeCustomer(
 }
 
 /**
- * メモと注意を書く。before は、書く人が見ていた行。その間に変わっていたか、退会していたら、何もせず false。名簿から取り込んだ人なら、
+ * メモと注意を書く。before は、書く人が見ていた行。その間に変わっていたか、行が無くなっていたら、何もせず false。名簿から取り込んだ人なら、
  * 取り込んだ後に直した人とする（しないと、その回を取り消したときに、書いたメモごと消える。imports.ts の KEPT）
  */
 async function changeNote(
@@ -270,7 +270,7 @@ export const customerStore = (db: D1Database) => ({
       customerRow,
     ),
 
-  /** ownsEmail は、アドレスを本人だけが変えられるか。メモと注意も返す。退会したお客さんと、ほかの施設のお客さんは null */
+  /** ownsEmail は、アドレスを本人だけが変えられるか。メモと注意も返す。情報を消したお客さん（名前が空の行）と、ほかの施設のお客さんは null */
   find: (tenantId: string, id: string) =>
     one(
       db

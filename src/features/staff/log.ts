@@ -17,7 +17,7 @@ tenantLog.get(
     const { entries, hasNext } = await c.var.store.auditLog.ofTenant(o.tenant.id, page);
     const top = `/staff/t/${o.tenant.id}`;
     const rows = entries.map((e) => {
-      const { text, path } = shownTarget(e.targetType, e.targetId, e.target, e.role, e.lost);
+      const { text, path } = shownTarget(e.targetType, e.targetId, e.target, e.role, e.isGone);
       return {
         at: formatJst(new Date(e.createdAt)),
         actor: shownActor(e.actorType, e.actor),

@@ -74,6 +74,33 @@ test("名簿には、申し込んだ順に、名前・電話番号・人数の�
   assert.match((await tab.get(location ?? "")).text, /<p>申し込みは、まだありません。<\/p>/);
 });
 
+test("情報を消したお客さんの申し込みは、名簿に「情報を消したお客さん」と出て、電話番号と受付番号は出ない。受付・取り消し・イベントの中止は、ほかの人と同じようにできる", async (t) => {
+  const { app, tab, path, taro, entry } = await withEntries(t);
+  const [first = "", second] = codes(app);
+  app.db.exec(`DELETE FROM "customer" WHERE "name" = '山田 太郎'`);
+  const page = await tab.get(path);
+  const hanako = `鈴木 花子 09000000002 一般 1人 1,500円 受付番号 ${second} 取り消す`;
+  assert.deepEqual(roster(page.text), [hanako, "情報を消したお客さん 一般 1人・学生 2人 3,500円 取り消す"]);
+  const { text } = await tab.get(`${entry(taro)}/cancel`);
+  assert.match(text, /情報を消したお客さん/);
+  for (const html of [page.text, text]) assert.ok(!html.includes(first) && !html.includes(first.replace(" ", "")));
+  t.mock.timers.setTime(timeOf(FRIDAY, h(18)).getTime());
+  await press(tab, path, "受付", entry(taro));
+  assert.match(roster((await tab.get(path)).text)[1] ?? "", /受付済み/);
+  await press(tab, `${path}/cancel`, "中止する");
+  assert.deepEqual(saved(app), [
+    ["canceled", 0],
+    ["canceled", 0],
+  ]);
+  await app.settle();
+  const notified = app.mails().filter(({ subject }) => /中止/.test(subject));
+  assert.deepEqual(
+    notified.map(({ to }) => to),
+    [HANAKO.email],
+  );
+  assert.doesNotMatch((await tab.get(path)).text, /電話で知らせる人/);
+});
+
 test("名簿で、受付・来なかった・元に戻すができる。押した行の所へ戻り、記録が残る", async (t) => {
   const { app, tab, path, taro, hanako, entry } = await withEntries(t);
   const row = async (id: string) => {
@@ -712,9 +739,8 @@ test("ほかの施設のお客さんは、選べない", async (t) => {
 
 // ---------- 申し込んだ人への連絡（場合分けは test/event-message-screens.test.ts） ----------
 
-/** お客さんの名前を消す（会員が退会したときと同じ形にする） */
-const leave = ({ db }: App, name: string) =>
-  db.prepare(`UPDATE "customer" SET "name" = '', "phone" = '', "email" = NULL WHERE "name" = ?`).run(name);
+/** お客さんの情報を消す（会員が退会したときと同じ形にする） */
+const leave = ({ db }: App, name: string) => db.prepare('DELETE FROM "customer" WHERE "name" = ?').run(name);
 
 test("イベントの画面から、件名と本文を書いて、申し込んだ人に連絡できる。取り消した人と、退会した人と、キャンセル待ちの人には送らない", async (t) => {
   const { app, tab, path, taro, hanako, enter, entry } = await withEntries(t, { capacity: "8" });

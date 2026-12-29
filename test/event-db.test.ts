@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { z } from "zod";
 import { BEFORE_CANCEL, LEFT, WEEKS } from "../src/domain/booking-mail.ts";
 import { contentChange } from "../src/domain/event.ts";
-import { addDays, timeOf } from "../src/domain/jst.ts";
+import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { booking, entered, event, facilityDb, fill, FRIDAY, h, log, noMail, span, STAFF } from "./booking.ts";
 import { beforeBatch, migrate, rowsOf } from "./d1.ts";
 
@@ -707,7 +707,7 @@ test("本人は、コートの予約とイベントの申し込みを、いっ�
   assert.equal(typeof court, "object");
 });
 
-test("会員がアドレスを変えると、変えた先のアドレスでの申し込みも、会員の行にまとめる。退会すると名前が消え、申し込みは残る", async () => {
+test("会員がアドレスを変えると、変えた先のアドレスでの申し込みも、会員の行にまとめる。退会すると、だれのものか分からなくなり、申し込みは残る", async () => {
   const db = await setUp();
   const { entries, events, id, ownBookings, rows } = db;
   const taro = db.addUser("u1", "old@example.jp");
@@ -724,10 +724,11 @@ test("会員がアドレスを変えると、変えた先のアドレスでの�
   db.db.exec(`DELETE FROM "user"`);
   assert.deepEqual(
     (await entries.ofEvent("t1", id)).map(({ name, phone, email }) => [name, phone, email]),
+    // 消した人の分は、申し込んだ順が分からなくなるので、後ろに並ぶ
     [
-      ["", "", null],
-      ["", "", null],
       ["鈴木 花子", "09000000001", HANAKO.email],
+      ["", "", null],
+      ["", "", null],
     ],
   );
   assert.equal(await db.entered(), 3);
@@ -764,6 +765,75 @@ test("お客さんの一覧では、イベントの申し込みも、コート�
     ["太郎", 1],
     ["花子", 1],
   ]);
+});
+
+// ---------- お客さんの情報を消した申し込み（docs/data-retention.md「退会」、migrations/0026_erase_customer.sql） ----------
+
+/** 申し込みの、すべての列 */
+const allEntries = ({ db }: Pick<ReturnType<typeof facilityDb>, "db">) =>
+  db
+    .prepare('SELECT * FROM "eventEntry" ORDER BY rowid')
+    .all()
+    .map((row) => ({ ...row }));
+
+test("お客さんの行を消すと、申し込みから、受付番号とお知らせの記録が消える。人数・料金・キャンセル料・状態は残り、申し込んだ時刻はイベントの始まりに、取り消した時刻は日だけになる", async () => {
+  const db = await setUp();
+  const { entries, events, id } = db;
+  const visited = (await enter(db, id, { userId: null, email: "a@example.jp" })) ?? assert.fail();
+  const canceled = (await enter(db, id, { userId: null, email: "b@example.jp" })) ?? assert.fail();
+  await enter(db, id, HANAKO);
+  await entries.visit("t1", entered(visited), { status: "arrived", cancelFee: null, detail: "" }, STAFF);
+  await cancel(db, canceled, { fee: 750 });
+  db.db.exec(`UPDATE "eventEntry" SET "remindedAt" = 'x', "unreached" = 1`);
+  const before = allEntries(db);
+  db.db.exec(`DELETE FROM "customer" WHERE "email" <> '${HANAKO.email}'`);
+  const startAt = (await events.find("t1", id))?.startAt.toISOString();
+  const erased = { customerId: "nobody:t1", remindedAt: null, unreached: 0, createdAt: startAt };
+  const [first = {}, second = {}, third = {}] = before;
+  const day = timeOf(dateOf(new Date(String(second["canceledAt"]))), 0).toISOString();
+  assert.deepEqual(allEntries(db), [
+    { ...first, ...erased, code: visited, firstUntil: "9999" },
+    { ...second, ...erased, code: canceled, canceledAt: day },
+    third,
+  ]);
+});
+
+test("情報を消した人がいるイベントも、中止できる。ほかの人には、いつもどおり知らせ、消した人の申し込みには、知らせられなかった印も、中止した時刻も残らない", async () => {
+  const db = await setUp();
+  const { events, id, rows } = db;
+  // 消した人の分が、同じイベントに 2 件あっても、1 人のものとして扱わない
+  const gone = ["a", "b"].map((name) => ({ userId: null, email: `${name}@example.jp` }));
+  for (const who of gone) assert.ok(await enter(db, id, who));
+  assert.ok(await enter(db, id, HANAKO));
+  db.db.exec(`DELETE FROM "customer" WHERE "email" <> '${HANAKO.email}'`);
+  assert.equal(await db.entered(), 3, "人数は変わらない");
+  assert.equal(await events.cancel("t1", { id, version: 1, decidedAt: null }, log(), NOTICE, NOW), true);
+  assert.deepEqual(rows("mailOutbox", "to"), [[HANAKO.email]]);
+  const day = timeOf(dateOf(NOW), 0).toISOString();
+  assert.deepEqual(rows("eventEntry", "status", "cancelFee", "canceledBy", "unreached", "canceledAt"), [
+    ["canceled", 0, "staff", 0, day],
+    ["canceled", 0, "staff", 0, day],
+    ["canceled", 0, "staff", 0, NOW.toISOString()],
+  ]);
+});
+
+test("情報を消した申し込みの、人の情報のどの列に何を書いても、同じ文の中で消える。受付と取り消しは、いつもどおりできる", async () => {
+  const db = await setUp();
+  const { entries, id } = db;
+  const entry = (await enter(db, id, HANAKO)) ?? assert.fail();
+  db.db.exec(`DELETE FROM "customer"`);
+  const [before = {}] = allEntries(db);
+  for (const [column, value] of Object.entries({ code: "12345678", remindedAt: NOW.toISOString(), unreached: 1 })) {
+    db.db.prepare(`UPDATE "eventEntry" SET "${column}" = ?`).run(value);
+    assert.deepEqual(allEntries(db), [before], column);
+  }
+  assert.ok(await entries.visit("t1", entered(entry), { status: "arrived", cancelFee: null, detail: "" }, STAFF));
+  assert.deepEqual(allEntries(db), [{ ...before, status: "arrived", arrivedBy: "staff" }]);
+  const seen = { id: entry, eventId: id, status: "arrived", cancelFee: null };
+  assert.ok(await entries.cancel("t1", seen, 750, log(), null, null, NOW));
+  const day = timeOf(dateOf(NOW), 0).toISOString();
+  const canceled = { status: "canceled", cancelFee: 750, canceledAt: day, canceledBy: "staff" };
+  assert.deepEqual(allEntries(db), [{ ...before, ...canceled }]);
 });
 
 // ---------- 日時とコートを変える ----------
@@ -2056,7 +2126,7 @@ test("見せた後に、1 回でも申し込みか待ちが増えるか、同じ
     ["同じ人の人数", (db: Weekly) => db.db.exec(`UPDATE "eventEntry" SET "people" = 1, "counts" = '{"general":1}'`)],
     ["申し込んだ人の宛先", (db: Weekly) => updateCustomer(db, HANAKO, '"email" = NULL')],
     ["待っている人の宛先", (db: Weekly) => updateCustomer(db, TARO, '"email" = NULL')],
-    ["申し込んだ人の退会", (db: Weekly) => updateCustomer(db, HANAKO, `"name" = ''`)],
+    ["申し込んだ人の退会", (db: Weekly) => db.db.exec(`DELETE FROM "customer" WHERE "email" = '${HANAKO.email}'`)],
     ["直した", async (db: Weekly) => changeAll(db, [await db.week(1)], () => ({ about: "" }))],
     ["中止", async (db: Weekly) => db.events.cancel("t1", await db.week(1), log(), NOTICE, NOW)],
   ] as const) {
@@ -2083,7 +2153,7 @@ test("まとめて中止しても、メールアドレスの無い人には入�
   assert.ok(await enter(db, db.idOf(1), JIRO));
   assert.ok(await enter(db, db.idOf(2), SABURO));
   db.db.prepare('UPDATE "customer" SET "email" = NULL WHERE "email" = ?').run(HANAKO.email);
-  db.db.prepare(`UPDATE "customer" SET "email" = NULL, "name" = '', "phone" = '' WHERE "email" = ?`).run(SABURO.email);
+  db.db.prepare('DELETE FROM "customer" WHERE "email" = ?').run(SABURO.email);
   const weeks = await db.after();
   const audience = (tenantId: string) =>
     db.eventSeries.audience(
@@ -2094,7 +2164,8 @@ test("まとめて中止しても、メールアドレスの無い人には入�
   assert.deepEqual(await audience("t2"), { mailed: 0, unmailed: 0 }, "ほかの施設");
   assert.equal(await cancelAll(db, weeks), true);
   assert.deepEqual([...mailsTo(db).keys()], [JIRO.email]);
-  assert.deepEqual(db.rows("eventEntry", "unreached").flat(), [1, 1, 0, 1]);
+  assert.deepEqual(db.rows("eventEntry", "customerId", "unreached").slice(-1), [["nobody:t1", 0]]);
+  assert.deepEqual(db.rows("eventEntry", "unreached").flat(), [1, 1, 0, 0]);
 
   const calls = await db.eventSeries.calls("t1", db.seriesId, NOW);
   assert.deepEqual(

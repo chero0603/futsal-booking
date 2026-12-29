@@ -1,6 +1,6 @@
 // 「今日」の画面（docs/booking-staff.md「受付」）。その日の予約とイベントを時刻の順に並べ、来た人を受け付ける。外部スタッフは、見るだけ
 import { Hono } from "hono";
-import { codeText, customerText } from "../../domain/booking.ts";
+import { customerCode, customerText } from "../../domain/booking.ts";
 import { DAY_END, yen } from "../../domain/court-rate.ts";
 import { countText, statusText } from "../../domain/event-status.ts";
 import { addDays, dateOf, timeOf } from "../../domain/jst.ts";
@@ -35,7 +35,7 @@ today.route("/", setup);
 
 /** 受け付ける人に見せる、予約の行 */
 const visitOf = (o: OpenedFacility, booking: Booking, now: Date) => {
-  const { id, courtId, name, teamName, price, code, caution } = booking;
+  const { id, courtId, name, teamName, price, caution } = booking;
   const top = `/staff/t/${o.tenant.id}/bookings/${id}`;
   return {
     id,
@@ -46,7 +46,7 @@ const visitOf = (o: OpenedFacility, booking: Booking, now: Date) => {
     teamName,
     caution,
     price: yen(price),
-    code: codeText(code),
+    code: customerCode(booking),
     state: stateOf(booking),
     action: `${top}/visit`,
     visits: visitButtons(booking, now),

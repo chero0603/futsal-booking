@@ -15,7 +15,7 @@ export const sinceOf = (now: Date) => timeOf(dateOf(now), 0);
 /** 今日の回数を使い切っても、明日また送れるか。今日のうちに終わるイベントは、明日には送れない */
 export const isOpenTomorrow = ({ endAt }: { endAt: Date }, now: Date) => endAt > timeOf(addDays(dateOf(now), 1), 0);
 
-/** 1 件の申し込みと、そのお客さん。退会した人は、名前が空 */
+/** 1 件の申し込みと、そのお客さん。情報を消した人は、名前が空 */
 type Entry = {
   customerId: string;
   status: BookingStatus;
@@ -25,7 +25,7 @@ type Entry = {
   counts: Counts;
 };
 /**
- * メールが届く人の数と、アドレスが無いので届かない人（申し込んだ順）。取り消した人と、退会した人は、どちらにも入らない。1 人が 2 件を持つことも
+ * メールが届く人の数と、アドレスが無いので届かない人（申し込んだ順）。取り消した人と、情報を消した人は、どちらにも入らない。1 人が 2 件を持つことも
  * あるので（会員がアドレスを変えて、2 つの行が 1 人にまとまったとき）、人ごとにまとめる
  */
 export function audienceOf(entries: Entry[]) {

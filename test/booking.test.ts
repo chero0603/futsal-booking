@@ -13,6 +13,7 @@ import {
   checkCancel,
   checkLeave,
   codeText,
+  customerCode,
   customerText,
   isActive,
   isOpen,
@@ -62,9 +63,11 @@ test("予約の状態は、受付の前・受付済み・来なかった・取�
   assert.deepEqual(BOOKING_STATUSES.filter(isActive), ["booked", "arrived"]);
 });
 
-test("お客さんの名前は、敬称を付けて出す。退会して名前の無い人は、退会したと分かるように書く", () => {
+test("お客さんの名前は、敬称を付けて出す。情報を消して名前の無い人は、情報を消したと分かるように書き、受付番号は出さない", () => {
   assert.deepEqual([customerText("山田 太郎"), customerText("山田 太郎", " 様")], ["山田 太郎", "山田 太郎 様"]);
-  assert.deepEqual([customerText(""), customerText("", " 様")], ["退会したお客さん", "退会したお客さん"]);
+  assert.deepEqual([customerText(""), customerText("", " 様")], ["情報を消したお客さん", "情報を消したお客さん"]);
+  assert.equal(customerCode({ name: "山田 太郎", code: "12345678" }), "1234 5678");
+  assert.equal(customerCode({ name: "", code: "12345678" }), null);
 });
 
 test("予約を直した記録には、変わった所だけを、前と後で書く。チーム名とメモは、変えたことだけを書く", () => {

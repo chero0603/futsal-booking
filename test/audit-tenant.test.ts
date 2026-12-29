@@ -234,7 +234,7 @@ test("招待したアドレスの人が、ほかの施設のスタッフでも�
   ]);
 });
 
-test("お客さんが退会したか、ほかの行とまとまって行が無くなると、その人の記録はリンクにならない。「退会したお客さん」と書くのは、退会したときだけ", async (t) => {
+test("お客さんが退会したか、ほかの行とまとまって行が無くなると、その人の記録はリンクにならない", async (t) => {
   const { app, tab } = await opened(t, "owner");
   named(app, "s1", "山田 花子");
   const add = async (name: string, email = "") => {
@@ -276,7 +276,7 @@ test("お客さんが退会したか、ほかの行とまとまって行が無�
   assert.deepEqual(await added(), [
     ["お客さん", null],
     ["お客さん", null],
-    ["退会したお客さん", null],
+    ["お客さん", null],
     ["お客さん", kept],
   ]);
   for (const { href } of shown((await tab.get(LOG)).text))

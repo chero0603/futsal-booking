@@ -52,13 +52,9 @@ const ADD = `INSERT INTO "customer" ("id", "tenantId", "email", "phone", "name",
 
 /**
  * 回を取り消しても残す人（"customer" の行 p）。取り込んだ後に、直したか、会員と結んだか、本人がアドレスを確かめてネットで使ったか、予約か
- * 申し込みかキャンセル待ちがある。会員が退会して空になった行は、予約か申し込みがあるときだけ残す
+ * 申し込みかキャンセル待ちがある
  */
-const KEPT = `((p."name" <> '' AND (p."asImported" = 0 OR p."emailUsed" = 1)) OR ${[
-  "booking",
-  "eventEntry",
-  "eventWait",
-]
+const KEPT = `(p."asImported" = 0 OR p."emailUsed" = 1 OR ${["booking", "eventEntry", "eventWait"]
   .map((table) => `EXISTS (SELECT 1 FROM "${table}" v WHERE v."customerId" = p."id" AND v."tenantId" = p."tenantId")`)
   .join(" OR ")})`;
 

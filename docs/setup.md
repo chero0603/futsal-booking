@@ -164,7 +164,7 @@ npm test
 | 順 | 確かめること | ツール・設定 |
 | --- | --- | --- |
 | 1 | 整形 | Biome（`biome.json`）。直すときは `npm run format` |
-| 2 | lint（型情報を使うものを含む） | oxlint（`.oxlintrc.json`） |
+| 2 | lint（型情報を使うものを含む）と、お客さんの行を上書きで置き換える SQL（予約が消えるため） | oxlint（`.oxlintrc.json`）、`scripts/check-sql.mjs` |
 | 3 | 型 | `tsc`（`tsconfig.json`、単体テストは `test/tsconfig.json`） |
 | 4 | チェックの迂回（lint・型検査の抑止コメント） | `kit/check-bypass.mjs` |
 | 5 | AI エージェント向けの文書（文字数の上限、実在しないパス、スキルとエージェントの frontmatter） | `kit/check-docs.mjs` |
