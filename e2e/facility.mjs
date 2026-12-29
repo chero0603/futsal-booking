@@ -1,4 +1,5 @@
-// 施設とお客さんの画面の e2e の部品（施設・スタッフ・コートを足す、スタッフで開く、画面の幅と日付の文、画面が変わるのを待つ）
+// 施設とお客さんの画面の e2e の部品（施設・スタッフ・コートを足す、スタッフで開く、画面の幅と日付の文、画面が変わるのを待つ、横のはみ出しと、
+// 途中で折れた日付や人数を見つける）
 import assert from "node:assert/strict";
 import { isHoliday } from "../src/domain/holiday.ts";
 import { db } from "./harness.mjs";
@@ -93,12 +94,68 @@ export async function filled(page, id, value) {
   for (let i = 0; i < 50 && (await page.inputValue(id)) !== value; i++) await page.waitForTimeout(100);
   assert.equal(await page.inputValue(id), value, id);
 }
-/** 画面が横にはみ出していないこと（スマホの innerWidth は、はみ出した分だけ広がるので、使わない）。画面を読み終わるのを待つ */
-export async function fits(page) {
+/**
+ * 途中で折らないもの。日付（曜日も）・時刻とその範囲・電話番号・数と単位。src/http/views/whole.ts の決まりは読み込まず、別に書く（同じものを使うと、
+ * 決まりの誤りに気づけない）。URL の中の番号は、電話番号と間違えない
+ */
+const WHOLE =
+  /\d+月\d+日(?:（[日月火水木金土](?:・祝)?）)?|\d+:\d\d(?:〜(?:翌?\d+:\d\d)?)?|(?<![\w-])0\d{1,4}-\d{1,4}-\d{3,4}(?![\w-])|\d[\d,]*(?: \/ \d[\d,]*)? ?(?:円|人|件|組|つ|回|チーム|時間|分|秒|時|日|週間|か月|年|面|行|文字|枚|桁|%)/g;
+/**
+ * area の中の文のうち、whole に当たるのに、行の途中で折れたもの（折れた所を | で示す）。太字の数と単位のように、タグで分かれていても、続けて読む文は
+ * 1 つに見る。入力欄の中は見ない
+ */
+export const folded = (page, area = "body", whole = WHOLE) =>
+  page.locator(area).evaluateAll((areas, source) => {
+    /** 続けて読む文。文字ごとに、その文字のあるノードと位置を持つ */
+    const lines = [];
+    let block;
+    for (const root of areas) {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+      block = undefined;
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (node.nodeType === Node.ELEMENT_NODE) {
+          if (node.matches("br") || getComputedStyle(node).display !== "inline") block = undefined;
+          continue;
+        }
+        if (node.parentElement.closest("script, style, textarea, select, svg")) continue;
+        let box = node.parentElement;
+        while (box !== root && getComputedStyle(box).display === "inline") box = box.parentElement;
+        if (box !== block) lines.push([]);
+        block = box;
+        for (let i = 0; i < node.length; i++) lines.at(-1).push({ node, i });
+      }
+    }
+    const found = [];
+    for (const line of lines) {
+      const text = line.map(({ node, i }) => node.data[i]).join("");
+      for (const { 0: part, index } of text.replaceAll("\u00a0", " ").matchAll(new RegExp(source, "g"))) {
+        let shown = "";
+        let last;
+        for (const { node, i } of line.slice(index, index + part.length)) {
+          const range = document.createRange();
+          range.setStart(node, i);
+          range.setEnd(node, i + 1);
+          const { left, top, width } = range.getBoundingClientRect();
+          // 次の行の文字は、前の文字より下で、右には無い（大きさの違う文字は、同じ行でも上の端がずれる）
+          if (width && last && top > last.top + 5 && left <= last.left) shown += "|";
+          if (width) last = { left, top };
+          shown += node.data[i];
+        }
+        if (shown.includes("|")) found.push(shown);
+      }
+    }
+    return found;
+  }, whole.source);
+/**
+ * 画面が横にはみ出さず（スマホの innerWidth は、はみ出した分だけ広がるので、使わない）、日付や人数が途中で折れていないこと。画面を読み終わるのを待つ。
+ * isLarge は、文字を大きくした画面。はみ出さないことを優先して、途中で折ってよい
+ */
+export async function fits(page, { isLarge = false } = {}) {
   await page.waitForLoadState();
   const { width } = page.viewportSize();
   const content = await page.evaluate(() => document.documentElement.scrollWidth);
   assert.ok(content <= width, `幅 ${width} で ${content} まではみ出す`);
+  if (!isLarge) assert.deepEqual(await folded(page), [], `${page.url()} は幅 ${width} で、途中で折れる`);
 }
 /**
  * 施設へ伝わるもの（TOLD）が、幅 320px と、文字の大きさ 2 倍でも、切れず、下の帯やメニューに隠れずに読めること。

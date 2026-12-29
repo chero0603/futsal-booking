@@ -193,7 +193,7 @@ function lineOf(o: OpenedFacility, v: Omit<Entry, "n">) {
   const prices = priceLines(v.prices, o.facility.kinds).map(
     ({ kind, visitor, member }) => `${kind} ${visitor}${member === visitor ? "" : `（メンバー ${member}）`}`,
   );
-  return [
+  const parts = [
     periodText(v),
     v.courtIds.map((id) => courtName(o, id)).join("・"),
     label,
@@ -201,7 +201,9 @@ function lineOf(o: OpenedFacility, v: Omit<Entry, "n">) {
     `定員 ${v.capacity}${unit}`,
     prices.join("・"),
     `締め切り ${deadlineText(v)}`,
-  ].join("　");
+  ];
+  // 料金が無ければ、空白だけを 2 つ続けない
+  return parts.filter(Boolean).join("　");
 }
 
 const PUBLIC_NOTE = "イベントの名前・説明・料金は、お客さんに見えます。";
