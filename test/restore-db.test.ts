@@ -10,8 +10,10 @@ import { mergedBy } from "../src/domain/customer-merge.ts";
 import type { Actor } from "../src/domain/audit.ts";
 import { customerStore } from "../src/infra/db/customers.ts";
 import { adminStore } from "../src/infra/db/admins.ts";
+import { memberLine } from "../src/domain/retention.ts";
 import { forgetIds } from "../src/infra/db/retention.ts";
 import { tenantStore } from "../src/infra/db/tenants.ts";
+import { eraseUnused, noticeUnused } from "../src/infra/db/unused-members.ts";
 import { d1Of } from "./d1.ts";
 import { facilityDb, h, STAFF } from "./booking.ts";
 import { seeder } from "./stats.ts";
@@ -936,6 +938,34 @@ test("いまの代表者が、戻した時点より後に参加した施設は�
   });
   r.db.exec(`DELETE FROM "tenantMember" WHERE "id" = '前の代表者'`);
   assert.deepEqual(r.rows(LEFT), ["前の代表者が残る施設 t2"]);
+});
+
+test("1 年使われずに自動で消えた会員は、戻した後に、もう一度消える。残る会員は、控えにあった古い予告では消えず、予告からやり直す", async (t) => {
+  const OLD = "2025-01-01T00:00:00.000Z";
+  const now = new Date();
+  const later = memberLine(new Date(now.getTime() + 31 * 864e5));
+  const text = { subject: "", text: "" };
+  const r = await restored(
+    t,
+    async (f) => {
+      for (const id of ["消えた会員", "続ける会員"]) f.member(id);
+      f.db.prepare('UPDATE "user" SET "createdAt" = ?').run(OLD);
+      f.db.prepare('UPDATE "customer" SET "createdAt" = ?').run(OLD);
+      assert.equal(await noticeUnused(f.binding, memberLine(now), text), 2);
+    },
+    async (f) => {
+      // 続ける会員は、戻した時点より後に使った。その記録は、戻すと消える
+      f.db.prepare('UPDATE "customer" SET "createdAt" = ? WHERE "userId" = ?').run(now.toISOString(), "続ける会員");
+      assert.equal(await eraseUnused(f.binding, later, text), 1);
+    },
+  );
+  r.steps(...FIRST, ...AGAIN);
+  assert.deepEqual(r.rows(`SELECT "id" FROM "user"`), ["続ける会員"]);
+  assert.deepEqual(r.rows(PEOPLE), ["続ける会員 の行"]);
+  const { binding } = d1Of(r.db);
+  assert.equal(await eraseUnused(binding, later, text), 0);
+  assert.equal(await noticeUnused(binding, later, text), 1);
+  assert.deepEqual(r.rows(`SELECT "id" FROM "user"`), ["続ける会員"]);
 });
 
 test("手順の文書が、SQL のファイルを、番号の順に、すべて使う", () => {

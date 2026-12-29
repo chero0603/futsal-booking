@@ -1,5 +1,5 @@
-// 使われていない人の情報を、いつ、どれだけ消すか（決まりは docs/data-retention.md「会員でないお客さん」）
-import { addDays, monthsBefore, timeOf } from "./jst.ts";
+// 使われていない人の情報を、いつ、どれだけ消すか（決まりは docs/data-retention.md「1 年使っていない会員」「会員でないお客さん」）
+import { addDays, dateOf, monthsBefore, timeOf } from "./jst.ts";
 
 /** 会員でないお客さんの情報を、最後の利用から残す月数 */
 export const CUSTOMER_MONTHS = 6;
@@ -41,3 +41,32 @@ export function eraseSteps(people: { id: string; uses: number }[]) {
   }
   return steps.map(({ ids }) => ids);
 }
+
+/** 会員に予告するまでの、使っていない日数 */
+const UNUSED_DAYS = 335;
+/** 停止中の会員を、消すかどうか決めるまでの月数 */
+const SUSPENDED_MONTHS = 12;
+/** 会員に、1 日に予告する人数と消す人数の、それぞれの上限と、予告を試す回数と、1 日に消す会員の予約と申し込みの数の上限 */
+export const LEAVING = { people: 100, tries: 3, uses: 2000 };
+
+/**
+ * now（毎日の処理の、決まった時刻）に、予告する人と、消す人の境目。最後に使ったのが unusedSince より前の人に予告し、予告が noticedBefore より
+ * 前の人を消す。どちらも、間に丸 335 日と丸 30 日が入るように、日本時間の 0 時で区切る。メールは、sendAt（午前 10 時）から giveUpAt までに
+ * 送る。eraseOn は、今日予告した人を消す日
+ */
+export type MemberLine = ReturnType<typeof memberLine>;
+export function memberLine(now: Date) {
+  const today = dateOf(now);
+  return {
+    now,
+    today,
+    unusedSince: timeOf(addDays(today, -UNUSED_DAYS), 0),
+    noticedBefore: timeOf(addDays(today, -NOTICE_DAYS), 0),
+    sendAt: timeOf(today, 10 * 60),
+    giveUpAt: timeOf(today, (10 + 24) * 60),
+    eraseOn: addDays(today, NOTICE_DAYS + 1),
+  };
+}
+
+/** 停止した日が、today に 1 年たっている境目。この日までに停止した会員は、運営が、消すかどうかを決める */
+export const suspendedLine = (today: string) => monthsBefore(today, SUSPENDED_MONTHS);

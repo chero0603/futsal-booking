@@ -1,9 +1,10 @@
 // メールの文面（送信は src/infra/mail.ts）
 import type { AppConfig } from "../config.ts";
 import { ADMIN_INVITE_DAYS } from "./admin.ts";
-import { dateOf } from "./jst.ts";
+import { addDays, dateOf } from "./jst.ts";
+import { BY_YOURSELF } from "./line-permission.ts";
 import type { PushMessage } from "./push.ts";
-import { dayText } from "./schedule.ts";
+import { dayText, longDate } from "./schedule.ts";
 import { FIGURES, figureLines, spanText, type Summary } from "./stats.ts";
 import { TENANT_INVITE_DAYS, TENANT_ROLES, type TenantRole } from "./tenant.ts";
 import { otherLoginsPhrase } from "./member.ts";
@@ -126,6 +127,36 @@ export const accountDeletedMail = (config: AppConfig, to: string, when: string) 
     when,
     doubt: config.supportUrl ? "お問い合わせ先へご連絡ください。" : "運営へお問い合わせください。",
   });
+
+/**
+ * 1 年使っていない会員への予告（docs/data-retention.md「1 年使っていない会員」）。eraseOn は、消す日。アドレスが別の人の手に渡っていることが
+ * あるので、名前・予約・施設は書かない。宛先は、送信待ちに入れるときに決まる（src/infra/db/unused-members.ts）
+ */
+export const leaveNoticeMail = (config: AppConfig, eraseOn: string): Omit<Mail, "to"> => {
+  const { appName } = config;
+  return framed(
+    config,
+    "1年近く使われていないため、会員の情報を消します",
+    `このメールアドレスで登録した、${appName}の会員の情報が、1年近く使われていません。\n` +
+      `このまま使われなければ、${longDate(eraseOn)}に、会員の情報を消します。消した情報は、元に戻せません。\n\n` +
+      `残すときは、${longDate(addDays(eraseOn, -1))}までに、ブックマークか検索から${appName}を開いて、ログインしてください。ログインすれば、このまま使えます。\n\n` +
+      "消えるもの\n" +
+      "・会員の情報（メールアドレス・ユーザーネーム・お名前・電話番号など）と、ログイン方法\n" +
+      "・予約したことのある施設にある、お名前・連絡先・メンバーの期限\n" +
+      "予約の記録は、だれのものか分からない形で残ります。\n\n" +
+      `LINEでログインしたことのある方へ\n会員の情報を消した後も、LINEに出した許可は残ります。${BY_YOURSELF}\n\n` +
+      "心当たりがない場合や、もう使わない場合は、何もしなくてかまいません。",
+  );
+};
+
+/** 1 年使われなかった会員の情報を、自動で消した後の知らせ。名前などを書かないのは、予告と同じ */
+export const unusedErasedMail = (config: AppConfig): Omit<Mail, "to"> =>
+  framed(
+    config,
+    "会員の情報を消しました",
+    `このメールアドレスで登録した、${config.appName}の会員の情報は、1年使われなかったため、消しました。\n\n` +
+      "もう一度使うときは、新しく会員登録をしてください。前の情報と予約は、戻りません。",
+  );
 
 const SUPPORT_CHANGES = {
   email: {

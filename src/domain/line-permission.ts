@@ -2,6 +2,9 @@
 // 取り消しを LINE に送るのは src/infra/line-revocation.ts、画面は src/http/line-permission.ts
 import { z } from "zod";
 
+/** 会員が、自分で許可を外す所。名前は、LINE の案内と同じ */
+export const BY_YOURSELF = "LINEアプリの「設定」→「アカウント」→「連動アプリ」から、ご自分で外せます。";
+
 /** 取り消しを始められる画面。LINE の画面から、ここに戻る */
 export const revokeFrom = z.enum(["/unlink/line", "/account/delete"]);
 export type RevokeFrom = z.infer<typeof revokeFrom>;

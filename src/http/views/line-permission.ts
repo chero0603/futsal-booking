@@ -1,12 +1,11 @@
 // LINE の解除と退会の画面の、LINE に出した許可を取り消す所（HTML）。何を LINE に送り、何が起きるかも書く（LINE の開発ガイドライン）
 import { html } from "hono/html";
+import { BY_YOURSELF } from "../../domain/line-permission.ts";
 import { alert, type Html, memberButton } from "./layout.ts";
 
 /** LINE に出した許可（src/domain/line-permission.ts の LinePermission） */
 export type PermissionView = "none" | "ask" | "revoked" | "kept";
 
-/** 自分で許可を外す所。名前は、LINE の案内と同じ */
-export const BY_YOURSELF = "LINEアプリの「設定」→「アカウント」→「連動アプリ」から、ご自分で外せます。";
 /** 許可を残したまま、解除か退会を終えた後の知らせ */
 export const LINE_LEFT = `LINEには、このサービスへの許可が残っています。${BY_YOURSELF}`;
 

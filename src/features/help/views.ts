@@ -2,7 +2,7 @@
 import { html } from "hono/html";
 import { CODE_LENGTH } from "../../http/fields.ts";
 import type { Html } from "../../http/views/layout.ts";
-import { BY_YOURSELF } from "../../http/views/line-permission.ts";
+import { BY_YOURSELF } from "../../domain/line-permission.ts";
 import { keptAfterLeaving, type KeptFor } from "../../http/views/pages.ts";
 
 type RecoveryView = {
@@ -79,6 +79,12 @@ export const deletionBody = (v: DeletionView): Html => html`
 <section>
 ${keptAfterLeaving(v)}
 ${askToDelete("会員のものと分からないお名前と連絡先を消してほしい方", v.supportUrl)}
+</section>
+<section>
+<h2>1 年使わなかったとき</h2>
+<p>1 年使われなかった会員の情報は、退会したときと同じ形で、自動で消えます。登録したメールアドレスに、消える日の 1 か月ほど前に知らせます。前の日までにログインすれば、そのまま使えます。予約やイベントの申し込みがあることと、メンバーの期限が残っていることも、使ったと数えます。利用を停止している会員の情報は、自動では消えません。</p>
+<p>自動で消えたときは、LINEへの許可が残ります。${BY_YOURSELF}</p>
+<p>会員でいる間は、昔使っただけの施設にも、お名前・電話番号・メールアドレスと、施設のスタッフがお客さんについて書いたメモが残ります。</p>
 </section>
 <section>
 <h2>会員登録をせずに予約した方</h2>
