@@ -5,6 +5,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import type { AppEnv } from "../../http/context.ts";
 import { currentDeviceHash } from "../../http/member.ts";
+import { sendsPush } from "../../http/push.ts";
 import { getSession, nextOf, toLogin } from "../../http/session.ts";
 
 export const push = new Hono<AppEnv>();
@@ -18,7 +19,8 @@ push.post("/push", async (c) => {
   if (!s) return toLogin(c);
   const form = tokenForm.safeParse(await c.req.parseBody());
   if (!form.success) throw new HTTPException(400);
-  await c.var.store.pushDevices.add(s.session, form.data.token, await currentDeviceHash(c));
+  // ボタンの出ている画面を開いた後に、送らない設定に変わったら、使わない番号を持たずに、いまの画面（ボタンは無い）を見せる
+  if (sendsPush(c)) await c.var.store.pushDevices.add(s.session, form.data.token, await currentDeviceHash(c));
   return c.redirect(nextOf(c) ?? SETTING);
 });
 

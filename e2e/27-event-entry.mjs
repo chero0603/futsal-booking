@@ -17,6 +17,7 @@ import {
   openCourts,
   PHONE,
   press,
+  showsTold,
   textOf,
   WIDE,
 } from "./facility.mjs";
@@ -173,6 +174,7 @@ await step(
       await main(phone),
       /人数 一般 1人 1人 1,500円 人数 学生 2人 1人 1,000円 .* 始まる時刻まで取り消せます。いま取り消すと、キャンセル料が 1,750円（50%）かかります。 キャンセル料：3日前から 50% /,
     );
+    await showsTold(phone, { atOnce: true });
     await phone.goBack();
     await phone.waitForURL(({ pathname }) => !pathname.endsWith("/entry"));
     await phone.goto(B + entryOf(PICKUP, "n-general=1&n-student=2"));
