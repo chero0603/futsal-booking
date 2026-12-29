@@ -320,7 +320,11 @@ export function keepFresh(tab: Tab, { isSeen, reload, discard, restart, hide, ..
       else hearOthers();
       // 「戻る」で、前の人の画面がそのまま出たら（iPhone）、下の refresh で捨てる
       if (isLeaving || (isUser(who) && !isClean(tab))) drop(restart);
-      else await refresh(false);
+      else {
+        // told で隠した画面が読み終わった。見せてよいかは refresh で決め直す（打っている人は、続けられる）。読み直しているなら、その画面を待つ
+        if (!tab.coveredAt) cover(null);
+        await refresh(false);
+      }
     },
   };
 }
