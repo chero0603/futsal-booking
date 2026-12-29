@@ -871,10 +871,13 @@ test("休業を押すと、やめられる。まとめて入れた休業は、1 
     "日時 2026年12月25日（金） 0:00〜24:00 コート Aコート 理由 大会",
   );
   assert.deepEqual(names(panel, /<button[^>]*>([^<]*)</g), ["この休業をやめる", "同じ時間の 2 面の休業をやめる"]);
-  const back = `${TOP}/schedule?date=${FRIDAY}&done=reopened#d-${FRIDAY}`;
+  const back = `${TOP}/schedule?date=${FRIDAY}&done=reopened#top`;
   assert.equal((await press(tab, path, "この休業をやめる")).location, back);
+  const reopened = await tab.get(back);
+  assert.deepEqual(screen(reopened).notices, ["info: 休業をやめました。12月25日の表を見る"]);
+  assert.match(reopened.text, /<a href="#d-2026-12-25">12月25日の表を見る<\/a>/);
   assert.deepEqual(rows(app, "courtUse", "courtId"), [["B"]]);
-  assert.equal((await tab.get(path)).location, `${TOP}/schedule?date=${FRIDAY}&done=gone#d-${FRIDAY}`, "やめた休業");
+  assert.equal((await tab.get(path)).location, `${TOP}/schedule?date=${FRIDAY}&done=gone#top`, "やめた休業");
   assert.equal((await tab.post(`${path}/remove`)).status, 404);
 
   const morning = { do: "close", start: String(h(10)), end: String(h(12)) };

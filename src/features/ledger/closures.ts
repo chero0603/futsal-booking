@@ -37,11 +37,14 @@ const onClosure = (
     const closure = await c.var.store.courtUses.closure(o.tenant.id, c.req.param("useId") ?? "");
     return closure ? run(c, o, closure) : onMissing(c, o);
   });
+/**
+ * 台帳の、date の入る週の表へ移り、done の知らせ（page.ts の DONE_NOTICES）を出す。知らせは表の上に出るので、その日の所ではなく、画面の
+ * 一番上へ移る。#top と書くのは、# が無いと、ブラウザが、元の URL（closureLink）の #d-日付 を引き継ぐため
+ */
+const toNotice = (c: C, o: OpenedFacility, date: string, done: "gone" | "reopened") =>
+  c.redirect(`${linkTo(c, o, "/schedule", { date, done })}#top`);
 /** もう無い休業だと知らせて、sent の日の台帳の表へ移る */
-function goneFrom(c: C, o: OpenedFacility, sent: string) {
-  const date = askedDate(sent);
-  return c.redirect(linkTo(c, o, "/schedule", { date, done: "gone" }, date));
-}
+const goneFrom = (c: C, o: OpenedFacility, sent: string) => toNotice(c, o, askedDate(sent), "gone");
 /**
  * 休業を見る画面か、直す画面を開いている間に、ほかの人がその休業をやめたとき。読み直しても、1 分ごとの取り直し（schedule.client.js）でも、
  * 直したものを送っても、URL の日付（closureLink）の表へ移る。日付が無ければ、どの日の表を出すか分からないので、404
@@ -99,8 +102,7 @@ async function reopen(c: C, o: OpenedFacility, closure: Closure, sent: string | 
   const date = dateOf(closure.startAt);
   const where = chosen.together ? `${chosen.together} 面` : courtName(o, closure.courtId);
   const log = { actor: staffActor(c, o), detail: placeText(where, closure) };
-  if (await courtUses.reopen(o.tenant.id, closure, chosen.together, log))
-    return c.redirect(linkTo(c, o, "/schedule", { date, done: "reopened" }, date));
+  if (await courtUses.reopen(o.tenant.id, closure, chosen.together, log)) return toNotice(c, o, date, "reopened");
   // 読んでから書き込むまでに、ほかの人が変えた
   const latest = await courtUses.closure(o.tenant.id, closure.id);
   return latest ? reopen(c, o, latest, sent) : c.notFound();
