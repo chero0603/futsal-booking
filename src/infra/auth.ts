@@ -383,10 +383,10 @@ export function createAuth(
         sendVerificationOTP: sendCode,
       }),
       passkeyPlugin(config, config.appName),
-      appTables,
       // 会員の利用停止（docs/rules.md「会員の利用停止」）。停止中の会員は、どの方法でも本人を確かめた後、ログインの状態を作る
       // 直前で止まる（BANNED_USER）。停止・再開はサービス管理者の画面（src/features/admin/members.ts）から行う
       admin(),
+      appTables,
       signUpCompletion(review.signedUp),
       oidcChecks,
       lineRevocation({ config, secrets }, log.emit),

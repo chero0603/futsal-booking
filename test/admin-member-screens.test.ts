@@ -4,7 +4,20 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import type { App } from "./app.ts";
-import { addMember, addOther, IPHONE, rows, saveCustomer, screen, signedInAdmin, signIn, TARO } from "./flows.ts";
+import {
+  addMember,
+  addOther,
+  adminTab,
+  IPHONE,
+  rows,
+  saveCustomer,
+  screen,
+  signedInAdmin,
+  signIn,
+  type Tab,
+  TARO,
+} from "./flows.ts";
+import { T0 } from "./helpers.ts";
 import { names, plain } from "./ledger.ts";
 
 const MEMBER = "/admin/members/u1";
@@ -43,6 +56,12 @@ const logs = (app: App) =>
   rows(app, "auditLog", "actorType", "actorId", "action", "targetType", "targetId", "device", "reason").flatMap(
     ([type, ...row]) => (type === "admin" ? [row.join(" ")] : []),
   );
+/** 会員の画面の、停止した日・理由の欄（出ていなければ空） */
+const stopped = async (tab: Tab) =>
+  [...(await tab.get(MEMBER)).text.matchAll(/<dt>(停止した[^<]*)<\/dt><dd>(.*?)<\/dd>/g)].map(([, name, value]) => [
+    name,
+    plain(value ?? ""),
+  ]);
 const logOf = (action: string, reason = REASON) => `boss ${action} member u1 iPhone・Safari ${reason}`;
 const state = (app: App) => [
   rows(app, "user", "email", "phoneNumber", "banned"),
@@ -161,4 +180,36 @@ test("利用を停止すると、会員の端末はすべてログアウトし�
   // 理由は、操作の記録の画面に出る
   const shown = names((await tab.get("/admin/log?role=admin")).text, /<li>(.*?)<\/li>/gs).map(plain);
   assert.match(shown[0] ?? "", /^会員の利用を再開 .* 対象の ID: u1 理由: 確認済み 5678$/);
+});
+
+test("停止中の会員の画面には、停止した日と理由を出す。再開すると消え、停止し直すと、新しい日と理由になる", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: T0 });
+  const { app, tab, operate } = await opened(t);
+  assert.deepEqual(await stopped(tab), [], "停止する前");
+  await operate("/suspend", { suspendReason: REASON });
+  assert.deepEqual(await stopped(tab), [
+    ["停止した日", "2026年12月11日"],
+    ["停止した理由", REASON],
+  ]);
+  await operate("/resume", { suspendReason: "確認済み 5678" });
+  assert.deepEqual(await stopped(tab), [], "再開した後");
+  assert.ok(!(await tab.get(MEMBER)).text.includes(REASON));
+
+  // 日本時間の夜 12 時を過ぎて、停止し直す（本人の確認は 10 分で切れるので、入り直す）
+  t.mock.timers.setTime(Date.parse("2026-12-11T15:00:00Z"));
+  const later = await adminTab(app, "boss2", "boss2@example.jp");
+  await later.post(`${MEMBER}/suspend`, { suspendReason: "問い合わせ 9999" });
+  assert.deepEqual(await stopped(later), [
+    ["停止した日", "2026年12月12日"],
+    ["停止した理由", "問い合わせ 9999"],
+  ]);
+});
+
+test("理由を残す前に停止した会員の画面は、理由が無くても開き、操作の記録で確かめるよう案内する", async (t) => {
+  const { app, tab } = await opened(t);
+  app.db.exec(`UPDATE "user" SET "banned" = 1 WHERE "id" = 'u1'`);
+  assert.deepEqual(await stopped(tab), [
+    ["停止した日と理由", "残っていません。下の「この会員の操作の記録」で確かめてください。"],
+  ]);
+  assert.equal(screen(await tab.get(MEMBER)).heading, "たろう利用停止中");
 });

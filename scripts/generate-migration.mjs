@@ -24,7 +24,7 @@ for (const f of files) db.exec(readFileSync(join(dir, f), "utf8"));
 const common = { database: db, telemetry: { enabled: false }, rateLimit: { storage: "database" } };
 const emailCode = emailOTP({ sendVerificationOTP: async () => {} });
 const systems = [
-  { ...common, plugins: [emailCode, passkey(), appTables, admin()] },
+  { ...common, plugins: [emailCode, passkey(), admin(), appTables] },
   { ...common, ...adminModels, plugins: [emailCode, passkey(), adminTables] },
   { ...common, ...staffModels, plugins: [emailCode, passkey(), organization({ schema: tenantSchema }), staffTables] },
 ];

@@ -8,6 +8,7 @@ import { supportChangedMail } from "../../domain/mail.ts";
 import { fullName } from "../../domain/member.ts";
 import { mobilePhone, normalizeField } from "../../domain/fields.ts";
 import { maskPhone } from "../../domain/phone.ts";
+import { longDate } from "../../domain/schedule.ts";
 import { formatJst } from "../../domain/ua.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { checkFields, checkSendableEmail, errorOn, type FieldError, FIELDS } from "../../http/fields.ts";
@@ -70,6 +71,7 @@ const memberPage = async (c: C, id: string, values: Record<string, string> = {},
       phone: m.phoneNumber && maskPhone(m.phoneNumber),
       createdAt: formatJst(m.createdAt),
       suspended: m.suspended,
+      suspension: m.suspension && { on: longDate(m.suspension.on), reason: m.suspension.reason },
     },
     ...doneNotice(c, DONE_NOTICES),
     values,
@@ -118,7 +120,7 @@ members.post(`${MEMBERS}/:id/email`, async (c) => {
 
 /**
  * 理由を書いて行う操作。phone は電話番号を外す、suspend・resume は利用の停止・再開（docs/rules.md「会員の利用停止」）。
- * 理由は操作の記録にだけ残し、会員への通知には入れない
+ * 理由は操作の記録に残し（停止の理由は、停止している間、会員の画面にも出す）、会員への通知には入れない
  */
 const withReason = (operation: "phone" | "suspend" | "resume") => async (c: C) => {
   const id = c.req.param("id") ?? "";
