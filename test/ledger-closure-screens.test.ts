@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
 import type { App } from "./app.ts";
-import { addStaff, addTenant, button, operations, press, rows, screen, staffTab } from "./flows.ts";
+import { addStaff, addTenant, button, operations, press, rows, screen, staffTab, type Tab } from "./flows.ts";
 import {
   beforeWrite,
   book,
@@ -40,6 +40,14 @@ async function closed(t: TestContext, over: Form = {}) {
     tab.post(`${path}/edit`, { ...SAME, seen: await seen(), ...change });
   return { app, tab, path, edit, seen };
 }
+/** もう無い休業を開いたときに移る、date の表。#top は、休業の画面の URL の #d-日付 を、ブラウザに引き継がせないため */
+const goneTo = (date: string, view = "", top = TOP) => `${top}/schedule?date=${date}&done=gone${view}#top`;
+/** その知らせと、表のその日の所へのリンク（day は、画面に出す日付） */
+const showsGone = (page: Awaited<ReturnType<Tab["get"]>>, date: string, day: string) => {
+  assert.deepEqual(screen(page).notices, [`info: この休業は、もうありません。${day}の表を見る`]);
+  assert.match(page.text, new RegExp(`role="status">[^<]*<a href="#d-${date}">${day}の表を見る</a></p>`));
+  assert.match(page.text, new RegExp(` id="d-${date}"`));
+};
 /** 休業（面・始まり・終わりの日本時間・理由） */
 const closures = (app: App) =>
   rows(app, "courtUse", "note", "courtId", "startAt", "endAt")
@@ -170,7 +178,7 @@ test("二重に送ったときは、直した休業を見せる。書き込む�
   assert.deepEqual(operations(app, "action").flat(), ["closure.create", "closure.change"]);
 
   beforeWrite(app, () => press(tab, path, "この休業をやめる"));
-  assert.equal((await edit()).location, `${TOP}/schedule?date=${FRIDAY}&done=gone#d-${FRIDAY}`);
+  assert.equal((await edit()).location, goneTo(FRIDAY));
   assert.deepEqual(closures(app), [], "やめた休業が、もう一度入ることはない");
   assert.equal((await tab.get(`${path}/edit`)).status, 404, "日付の無い URL");
 });
@@ -190,7 +198,7 @@ test("休業を直す欄を開いている間に、ほかの人がその休業�
 
     await press(jiro, path, "この休業をやめる");
     const done = operations(app, "action").length;
-    const table = `${TOP}/schedule?date=${date}&done=gone${view}#d-${date}`;
+    const table = goneTo(date, view);
     for (const change of [
       { do: "draft" },
       { do: "draft", date: "2027-02-01" },
@@ -200,8 +208,13 @@ test("休業を直す欄を開いている間に、ほかの人がその休業�
       assert.equal((await tab.post(action, { ...sent, ...change })).location, table, JSON.stringify(change));
     assert.equal((await tab.get(link)).location, table, "読み直し");
     const shown = await tab.get(table);
-    assert.deepEqual(screen(shown).notices, ["info: この休業は、もうありません。"]);
-    assert.doesNotMatch(shown.text, /data-draft/, "欄が無いことで、スクリプト（schedule.client.js）が見分ける");
+    showsGone(shown, date, "1月15日");
+    assert.match(shown.text, / data-fresh/);
+    assert.doesNotMatch(
+      shown.text,
+      /data-draft/,
+      "表があって、欄が無いことで、スクリプト（schedule.client.js）が見分ける",
+    );
     assert.deepEqual([closures(app), operations(app, "action").length], [[], done]);
     t.mock.timers.reset();
   }
@@ -310,17 +323,33 @@ test("休業の画面を開いている間に、ほかの人がその休業を�
   for (const url of urls) {
     const { location } = await tab.get(url);
     const view = url === day ? "&view=day" : "";
-    assert.equal(location, `${TOP}/schedule?date=${date}&done=gone${view}#d-${date}`, url);
+    assert.equal(location, goneTo(date, view), url);
     const shown = await tab.get(location ?? "");
-    assert.deepEqual([shown.status, screen(shown).notices], [200, ["info: この休業は、もうありません。"]]);
+    assert.equal(shown.status, 200);
+    showsGone(shown, date, "1月15日");
     assert.match(shown.text, / data-fresh/, "表を取り直すスクリプト（schedule.client.js）が読む所");
-    assert.match(shown.text, new RegExp(`id="d-${date}"`));
     assert.equal(linkIn(shown.text), "");
     assert.equal((await other.get(url)).status, 404, url);
   }
   assert.equal((await tab.get(path)).status, 404);
   assert.equal((await tab.get(`${path}/remove`)).status, 404);
   assert.equal(operations(app, "action").length, done, "開くだけでは、何もやめない");
+});
+
+test("料金をすべて消した後に、最後の休業をやめると、表が無いので、その日の表へのリンクは添えない", async (t) => {
+  const { app, tab, path } = await closed(t);
+  const url = `${path}/edit?date=${FRIDAY}`;
+  assert.equal((await tab.get(url)).status, 200);
+  app.db.exec('DELETE FROM "courtRate"');
+  const { location } = await press(tab, path, "この休業をやめる");
+  for (const [to, text] of [
+    [location, "休業をやめました。"],
+    [(await tab.get(url)).location, "この休業は、もうありません。"],
+  ]) {
+    const shown = await tab.get(to ?? "");
+    assert.deepEqual(screen(shown).notices, [`info: ${text}`]);
+    assert.match(shown.text, /コートと料金を足すと、ここに台帳が出ます。/);
+  }
 });
 
 test("ほかの施設の休業の番号を、自分の施設の URL に入れても、無い休業と同じように、自分の台帳へ移るだけ", async (t) => {
@@ -332,14 +361,14 @@ test("ほかの施設の休業の番号を、自分の施設の URL に入れて
   for (const id of [path.split("/").at(-1), "none"])
     for (const sub of ["", "/remove", "/edit"]) {
       const url = `${top}/closures/${id}${sub}?date=${FRIDAY}`;
-      const gone = `${top}/schedule?date=${FRIDAY}&done=gone#d-${FRIDAY}`;
+      const gone = goneTo(FRIDAY, "", top);
       assert.equal((await other.get(url)).location, gone, url);
       if (sub === "/edit") assert.equal((await other.post(url, SAME)).location, gone, `送る ${url}`);
     }
   // 日付でない値と、見られない日なら、今日の表
   for (const date of ["x", "2099-01-01"]) {
     const { location } = await other.get(`${top}/closures/none?date=${date}`);
-    assert.equal(location, `${top}/schedule?date=2026-12-23&done=gone#d-2026-12-23`);
+    assert.equal(location, goneTo("2026-12-23", "", top));
   }
   assert.deepEqual(closures(app), BEFORE);
 });

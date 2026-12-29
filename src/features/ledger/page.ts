@@ -260,7 +260,7 @@ export async function ledgerPage(
         table: ready,
         scale: { start: table.start, end: table.end, step, drops: JSON.stringify(drops) },
         settings: isManager(o.role) ? `${top}/settings/courts` : null,
-        notice: v.notice ?? null,
+        notice: v.notice ? { text: v.notice, day: dayText(v.date), href: `#${dayId(v.date)}` } : null,
         customer: v.customer ? { name: `${v.customer.name} 様`, href: `${top}/customers/${v.customer.id}` } : null,
         panel: v.panel ?? null,
       })
