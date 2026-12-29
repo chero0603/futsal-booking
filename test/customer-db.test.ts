@@ -756,7 +756,7 @@ test("記録を書けなければ、書き出さない。当てはまる人が�
   await assert.rejects(exported(db), /障害/);
 });
 
-// ---------- 予約が残っている会員の退会（docs/rules.md「退会」） ----------
+// ---------- 予約が残っている会員の退会（docs/data-retention.md「退会」） ----------
 
 type Seen = Awaited<ReturnType<Db["ownBookings"]["upcoming"]>>;
 /**

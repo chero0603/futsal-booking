@@ -1,5 +1,5 @@
 // LINE の解除と退会の前に、LINE の画面を通って、LINE に出した許可を取り消す（src/infra/line-revocation.ts、src/http/line-permission.ts。
-// docs/rules.md「退会」。#198）。LINE の API への要求は、公式の文書（PR の説明にある URL）の形のまま確かめる。予約が残っている会員の退会は
+// docs/data-retention.md「退会」。#198）。LINE の API への要求は、公式の文書（PR の説明にある URL）の形のまま確かめる。予約が残っている会員の退会は
 // test/mypage.test.ts、会員が替わったときの総当たりは test/opened-by.test.ts
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";

@@ -1,4 +1,4 @@
-// 退会（docs/rules.md「退会」）。残っている予約は、まとめて取り消す
+// 退会（docs/data-retention.md「退会」）。残っている予約は、まとめて取り消す
 import { Hono } from "hono";
 import { AUDIT_LOG_DAYS } from "../../domain/audit.ts";
 import { checkLeave } from "../../domain/booking.ts";

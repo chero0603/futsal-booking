@@ -12,7 +12,7 @@ export const HOME_AREA_NOTE =
 /** 退会の案内のページ（src/features/help）へのリンク。マイページと、退会の画面に出す */
 export const ABOUT_DELETION = html`<p class="small"><a href="/help/delete-account">退会について</a></p>`;
 
-/** 退会した後も残るもの。退会の画面と、案内のページに、同じものを出す。docs/rules.md「退会」に合わせる。auditDays は、操作の記録を残す日数 */
+/** 退会した後も残るもの。退会の画面と、案内のページに、同じものを出す。docs/data-retention.md「退会」に合わせる。auditDays は、操作の記録を残す日数 */
 export const keptAfterLeaving = (auditDays: number) => html`<h2>残るものと、残す期間</h2>
 <ul>
 <li>予約とイベントの申し込みの記録（日時・コート・料金・キャンセル料・受付番号など。取り消したものも）：施設の記録として、期限を決めずに残ります。お名前・電話番号・メールアドレスの欄は空になります。チーム名と、施設のスタッフが予約に書いたメモは、書かれたまま残ります。</li>

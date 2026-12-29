@@ -1,4 +1,4 @@
-// 案内のページ（メールアドレス・電話番号が使えなくなった方。docs/rules.md「設計書からの変更点」。退会について。同「退会」）
+// 案内のページ（メールアドレス・電話番号が使えなくなった方。docs/rules.md「設計書からの変更点」。退会について。docs/data-retention.md「退会」）
 import { html } from "hono/html";
 import { CODE_LENGTH } from "../../http/fields.ts";
 import type { Html } from "../../http/views/layout.ts";
@@ -55,7 +55,7 @@ type DeletionView = {
 const askToDelete = (who: string, supportUrl: string | undefined) =>
   supportUrl ? html`<p>${who}は、<a href="${supportUrl}">お問い合わせ</a>ください。</p>` : "";
 
-/** 退会の案内。だれが開いても同じ内容にする。消えるもの・残るものは docs/rules.md「退会」に合わせる */
+/** 退会の案内。だれが開いても同じ内容にする。消えるもの・残るものは docs/data-retention.md「退会」に合わせる */
 export const deletionBody = (v: DeletionView): Html => html`
 <h1>退会について</h1>
 <p>${v.appName}の会員は、マイページから退会できます。アプリが無くても、ブラウザだけで終えられます。</p>
