@@ -17,6 +17,7 @@ import {
   openCourts,
   PHONE,
   press,
+  showsTold,
   textOf,
   WIDE,
 } from "./facility.mjs";
@@ -143,6 +144,7 @@ await step(
       ),
     );
     assert.doesNotMatch(await main(phone), /円/, "料金は出さない");
+    await showsTold(phone, { atOnce: true });
     await phone.fill("#name", "並木 花子");
     await phone.fill("#phone", "090-6666-0101");
     await press(phone, "空いたら知らせる");

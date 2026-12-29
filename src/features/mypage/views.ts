@@ -196,12 +196,18 @@ ${v.mailEnabled ? html`<a class="btn btn-small" href="/email/change">変更</a>`
 </section>`;
 }
 
+/** 受け取る設定のときの文。サービスが通知を送っていなければ（isSent でない）、届くとは書かない */
+const pushOnText = (isSent: boolean) =>
+  isSent
+    ? "予約の変更や前の日のお知らせを、通知でも受け取っています。ログアウトすると、届かなくなります。"
+    : "このスマホは、通知を受け取る設定です。いまは通知を送っていないので、お知らせはメールだけで届きます。";
+
 /** 予約のお知らせを、このスマホの通知でも受け取るか */
-const pushSection = ({ isOn, action }: NonNullable<Push>) => html`<section id="push">
+const pushSection = ({ isOn, isSent, action }: NonNullable<Push>) => html`<section id="push">
 <h2>このスマホの通知</h2>
 ${
   isOn
-    ? html`<p>予約の変更や前の日のお知らせを、通知でも受け取っています。ログアウトすると、届かなくなります。</p>
+    ? html`<p>${pushOnText(isSent)}</p>
 ${postButton("/push/off", "通知を受け取るのをやめる", "btn btn-plain")}`
     : html`<p>施設による予約の変更や取り消し、前の日のお知らせ、キャンセル待ちの空きを、メールに加えて、通知でも受け取れます。</p>
 ${pushButton(action)}`

@@ -60,7 +60,7 @@ export const otpMail = (config: AppConfig, to: string, otp: string, type: string
         config,
         to,
         `認証コード ${otp}`,
-        `認証コードは ${otp} です。\n5分以内に画面に入力してください。\nこのコードを他人に教えないでください。当社から電話やメッセージでコードを尋ねることはありません。\n心当たりがない場合は、このメールを削除してください。`,
+        `認証コードは ${otp} です。\n5分以内に画面に入力してください。\nこのコードを他人に教えないでください。運営から電話やメッセージでコードを尋ねることはありません。\n心当たりがない場合は、このメールを削除してください。`,
       );
 
 export const newDeviceMail = (config: AppConfig, to: string, when: string, label: string, region: string | null) =>
