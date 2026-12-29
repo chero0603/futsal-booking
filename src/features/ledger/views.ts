@@ -92,13 +92,14 @@ export const ledgerBody = (v: {
   /** 表の目盛りの始まりと終わりと、時刻の刻み（分）。drops は、つかんだものを置ける所（domain/ledger.ts の dropsOn の JSON） */
   scale: { start: number; end: number; step: number; drops: string };
   settings: string | null;
-  notice: string | null;
+  /** 終わった操作の知らせと、表のその日の所へのリンク（スマホでは、横に並ぶ日が、週のはじめの日から出る）。表が無ければ、リンクは出さない */
+  notice: { text: string; day: string; href: string } | null;
   /** 予約を入れるお客さん（名前は敬称つき）と、その人の画面。表の上に出す（表が無ければ、押せる空きも無いので出さない） */
   customer: { name: string; href: string } | null;
   panel: Html | null;
 }): Html => html`
 <h1>台帳</h1>
-${alert(v.notice, "info")}
+${v.notice ? html`<p class="alert info" role="status">${v.notice.text}${v.table ? html`<a href="${v.notice.href}">${v.notice.day}の表を見る</a>` : ""}</p>` : ""}
 ${
   v.customer && v.table
     ? html`${alert(`${v.customer.name}の予約を入れます。空いている所を押してください。`, "info")}<p><a href="${v.customer.href}">お客さんの画面に戻る</a></p>`
