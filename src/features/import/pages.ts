@@ -113,8 +113,9 @@ function firstOf(table: string[][], { isHeading }: Sheet, { skip }: Sent) {
  * 入っていることがあるので、囲みの中にタブを許さない（domain/import.ts の TABBED と同じ）
  */
 function longError(sheet: Sheet, { text = "", width }: Sent) {
-  const quoted = /^\s*[^\n]*\t/.test(text) ? /"[^"\t]*(?:"|$)/g : /"[^"]*(?:"|$)/g;
-  const bare = text.slice(0, MAX_TEXT).replace(quoted, "-");
+  const head = text.slice(0, MAX_TEXT);
+  const quoted = /^[\r\n]*[^\r\n]*\t/.test(head) ? /"[^"\t]*(?:"|$)/g : /"[^"]*(?:"|$)/g;
+  const bare = head.replace(quoted, "-");
   const count = bare.split(/[\r\n]+/).filter((row) => /[^\s,]/.test(row)).length;
   return width === undefined && count > MAX_PARTS[sheet.path] + 1 ? tooMany(sheet) : TOO_LONG;
 }

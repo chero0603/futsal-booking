@@ -10,7 +10,7 @@ import { recordIfChanged } from "./audit-log.ts";
 import { occupy, withNewCode } from "./bookings.ts";
 import { PARTS, unlessTaken } from "./court-uses.ts";
 import { sameCustomer } from "./customers.ts";
-import { AS_BOOKED, closeRun, closuresOf, isOpen, type RunKind, startRun } from "./imports.ts";
+import { AS_BOOKED, closeRun, closuresOf, isOpen, JUST_CANCELED, type RunKind, startRun } from "./imports.ts";
 import { date, flag, json } from "./rows.ts";
 
 /** 表の n 行目の、コートと時間 */
@@ -242,18 +242,19 @@ async function cancelBookings(db: D1Database, tenantId: string, id: string, acto
       detailSql: `(SELECT count(iif(${AS_BOOKED}, 1, NULL)) || ' 件を取り消し、' || count(iif(${AS_BOOKED}, NULL, 1)) || ' 件を残した'
         FROM "booking" WHERE "importId" = ? AND "status" <> 'canceled')`,
     }),
+    // 予約の回を閉じたときだけ、取り消す（知らない種類の回の予約は、そのまま残す）
     db
       .prepare(
-        `UPDATE "booking" SET "status" = 'canceled', "cancelFee" = 0, "canceledAt" = ?1, "canceledBy" = 'staff', "version" = "version" + 1
-         WHERE "importId" = ?2 AND +"tenantId" = ?3 AND ${AS_BOOKED}`,
+        `UPDATE "booking" SET "status" = 'canceled', "cancelFee" = 0, "canceledAt" = ?3, "canceledBy" = 'staff', "version" = "version" + 1
+         WHERE "importId" = ?1 AND +"tenantId" = ?2 AND ${AS_BOOKED} AND ${JUST_CANCELED}`,
       )
-      .bind(now.toISOString(), id, tenantId),
+      .bind(id, tenantId, now.toISOString()),
     db
       .prepare(
-        `DELETE FROM "courtUse" WHERE "tenantId" = ? AND "bookingId" IN (
-           SELECT "id" FROM "booking" WHERE "importId" = ? AND "status" = 'canceled')`,
+        `DELETE FROM "courtUse" WHERE "tenantId" = ?2 AND "bookingId" IN (
+           SELECT "id" FROM "booking" WHERE "importId" = ?1 AND "status" = 'canceled') AND ${JUST_CANCELED}`,
       )
-      .bind(tenantId, id),
+      .bind(id, tenantId, now.toISOString()),
   ]);
 }
 

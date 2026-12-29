@@ -185,7 +185,13 @@ test("知らない種類の回があっても、4 つの取り込みの画面は
   app.db.exec(`INSERT INTO "importRun" ("id", "tenantId", "createdAt", "kind") VALUES ('${id}', 't1', '2026-12-20T00:00:00.000Z', 'later');
     INSERT INTO "customer" ("id", "tenantId", "name", "phone", "createdAt", "importId", "asImported") VALUES ('${id}-2', 't1', '人', '09099999999', '', '${id}', 1);
     INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "note", "importId")
-      VALUES ('${id}-2-A', 't1', 'A', '2027-01-05T10:00:00.000Z', '2027-01-05T12:00:00.000Z', '', '${id}')`);
+      VALUES ('${id}-2-A', 't1', 'A', '2027-01-05T10:00:00.000Z', '2027-01-05T12:00:00.000Z', '', '${id}');
+    INSERT INTO "booking" ("id", "tenantId", "courtId", "customerId", "startAt", "endAt", "kind", "price", "fees", "teamName", "showName", "code", "createdAt", "importId", "asImported")
+      VALUES ('${id}-3', 't1', 'B', '${id}-2', '2027-01-05T10:00:00.000Z', '2027-01-05T12:00:00.000Z', 'general', 16000, '[]', '', 0, '12345678', '', '${id}', 1);
+    INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "bookingId")
+      VALUES ('${id}-3', 't1', 'B', '2027-01-05T10:00:00.000Z', '2027-01-05T12:00:00.000Z', '${id}-3');
+    INSERT INTO "event" ("id", "tenantId", "type", "name", "about", "courtIds", "startAt", "endAt", "capacity", "prices", "closeHours", "showName", "importId")
+      VALUES ('${id}-4', 't1', 'pickup', '個サル', '', '["A"]', '2027-01-06T10:00:00.000Z', '2027-01-06T12:00:00.000Z', 15, '{}', 3, 1, '${id}')`);
   for (const kind of IMPORT_KINDS) {
     const { status, text } = await tab.get(`${TOP}/import/${kind}`);
     assert.deepEqual([status, text.includes("これまでの取り込み")], [200, false], kind);
@@ -913,6 +919,19 @@ test("見出しと 5 行だけで 20 万字を超える表は、行の数でな�
     assert.equal(sentOf(res.text)["text"], text.replaceAll("\n", "\r\n"));
   }
   assert.equal(screen(await send(tab, start, "columns", { text: sized(200_000) })).heading, COLUMNS_HEADING);
+});
+
+test("長すぎる表を断るわけは、空白・タブ・引用符・改行が長く続いていても、文字の数に見合う時間で決める", async (t) => {
+  const { app, tab } = await manager(t);
+  const start = await tab.get(PATH);
+  for (const part of [" ", "　", "\n", " \n", '"', '"\t', '" ', "\t"]) {
+    const text = `${part.repeat(300_000 / part.length)}名前`;
+    const began = performance.now();
+    const res = await keeps(app, () => send(tab, start, "columns", { text }));
+    const took = performance.now() - began;
+    assert.equal(screen(res).status, 400, JSON.stringify(part));
+    assert.ok(took < 5000, `${JSON.stringify(part)} の続く表に ${Math.round(took)} ミリ秒`);
+  }
 });
 
 test("行も文字も多すぎる表は、備考に閉じていない引用符があっても、行の数を知らせる", async (t) => {

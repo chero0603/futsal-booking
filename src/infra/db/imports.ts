@@ -143,7 +143,7 @@ export const importStore = (db: D1Database) => ({
 
   /**
    * people のうち、同じ電話番号の人がもういる行。同じ表の回（runs）で入ったままの人は、数えない（前の 500 行で入った家族など。直した人と、
-   * まとめた人は数える）
+   * まとめた人は数える）。予約といっしょに足した人は、後で直したかを覚えていないので、直していても数えない
    */
   samePhone: (tenantId: string, runs: string[], people: { n: string; phone: string }[]) =>
     all(
@@ -151,7 +151,8 @@ export const importStore = (db: D1Database) => ({
         .prepare(
           `SELECT ${of("n")} AS "n", p."name", count(*) - 1 AS "others", min(p."createdAt" || ' ' || p."id") AS "first"
            FROM json_each(?2) r JOIN "customer" p ON +p."tenantId" = ?1 AND p."phone" = ${of("phone")}
-           WHERE ${of("phone")} <> '' AND NOT (p."asImported" = 1 AND p."importId" IN (SELECT "value" FROM json_each(?3)))
+           WHERE ${of("phone")} <> '' AND NOT EXISTS (SELECT 1 FROM json_each(?3) s JOIN "importRun" i ON i."id" = s."value"
+             WHERE i."id" = p."importId" AND (p."asImported" = 1 OR i."kind" = 'bookings'))
            GROUP BY r."key"`,
         )
         .bind(tenantId, JSON.stringify(people.map(({ n, phone }) => ({ n, phone }))), JSON.stringify(runs)),

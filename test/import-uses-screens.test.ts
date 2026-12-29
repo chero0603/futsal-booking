@@ -1509,6 +1509,17 @@ test("いっしょに足すお客さんと同じ電話番号の人が、もう�
   const done = await sendBookings(tab, confirm, "run", AGREED);
   assert.deepEqual(sums(done.text), { total: 3, added: 3, restored: 2, bad: 0 });
   assert.equal(rows(app, "customer").length, 3);
+
+  // 同じ表の続き（次の 500 行）の家族。前の分で、予約といっしょに足した人は、知らせない
+  const family = { ...PAIR, name: "佐藤 花子", phone: "09011110000", date: "2027/1/8" };
+  const page = await named(tab, BOOKINGS, tableOf(family));
+  for (const [earlier, near] of [
+    [/([^/?]*)\?kind=bookings$/.exec(runOf(done.text))?.[1] ?? assert.fail(), undefined],
+    ["", 1],
+  ] as const) {
+    const next = await sendBookings(tab, page, "check", { first: "502", earlier });
+    assert.deepEqual([sums(next.text)["fresh"], sums(next.text)["near"]], [1, near], `前の回: ${earlier}`);
+  }
 });
 
 test("確認が終わるまで、DB・ログ・URL・題名のどこにも、予約の表を残さない。操作の記録に、名前・連絡先・メモを残さない", async (t) => {
