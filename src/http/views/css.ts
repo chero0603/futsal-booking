@@ -16,11 +16,10 @@ import { SOCIAL_CSS, SOCIAL_VARIABLES } from "./social-css.ts";
 import { STATS_CSS } from "./stats-css.ts";
 
 /**
- * スケジュール表と台帳の、マス・コートの名前・週の期間は、狭いので、1 行に入らなければ、囲んだもの（w-one）の中でも折る（折らないと、マスの中では
- * 右が切れて、読めない）。スマホでは、入るものは、まるごと次の行へ送る。広い画面のマスは、もともと 1 行だけ
+ * スケジュール表と台帳の、マス・コートの名前・週の期間は狭いので、囲んだもの（w-one）の中でも折る（折らないと、マスでは右が切れて読めない）。
+ * まるごと次の行へ送るために inline-block にすると、マスの名前の読み上げに空白が入るので、しない
  */
-const NARROW = `:is(.week,.line,.court-names) w-one{white-space:inherit}
-@media (max-width:640px){:is(.week,.line,.court-names) w-one{display:inline-block}}`;
+const NARROW = ":is(.week,.line,.court-names) w-one{white-space:inherit}";
 /**
  * 画面を拡大したときと、文字を大きくしたときは、横にはみ出さないように、囲んだもの（w-one）の中でも折る（keep の中は折らないまま）。1 行に 16 文字も
  * 入らない幅で見分ける。文字だけを大きくしたときは、main の幅で見る。古いブラウザ（2025 年 3 月より前の Safari など）は、main の幅を見ると、

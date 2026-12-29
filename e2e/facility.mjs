@@ -102,7 +102,7 @@ const WHOLE =
   /\d+月\d+日(?:（[日月火水木金土](?:・祝)?）)?|\d+:\d\d(?:〜(?:翌?\d+:\d\d)?)?|(?<![\w-])0\d{1,4}-\d{1,4}-\d{3,4}(?![\w-])|\d[\d,]*(?: \/ \d[\d,]*)? ?(?:円|人|件|組|つ|回|チーム|時間|分|秒|時|日|週間|か月|年|面|行|文字|枚|桁|%)(?:以内)?/g;
 /**
  * area の中の文のうち、whole に当たるのに、行の途中で折れたもの（折れた所を | で示す）。太字の数と単位のように、タグで分かれていても、続けて読む文は
- * 1 つに見る。入力欄の中は見ない。スケジュール表と台帳のマスは狭いので、1 行に入らないものは、切れるよりも、途中で折ってよい
+ * 1 つに見る。入力欄の中は見ない。スケジュール表と台帳の、マスとコートの名前も見ない（狭いので、切れるよりも、途中で折る）
  */
 export const folded = (page, area = "body", whole = WHOLE) =>
   page.locator(area).evaluateAll((areas, source) => {
@@ -117,7 +117,7 @@ export const folded = (page, area = "body", whole = WHOLE) =>
           if (node.matches("br") || getComputedStyle(node).display !== "inline") block = undefined;
           continue;
         }
-        if (node.parentElement.closest("script, style, textarea, select, svg")) continue;
+        if (node.parentElement.closest("script, style, textarea, select, svg, .line, .court-names")) continue;
         let box = node.parentElement;
         while (box !== root && getComputedStyle(box).display === "inline") box = box.parentElement;
         if (box !== block) lines.push([]);
@@ -125,20 +125,11 @@ export const folded = (page, area = "body", whole = WHOLE) =>
         for (let i = 0; i < node.length; i++) lines.at(-1).push({ node, i });
       }
     }
-    /** 文 node のある所の、1 行の幅。表のマスでなければ、限りなし */
-    const roomOf = ({ parentElement }) => {
-      if (!parentElement.closest(".line, .court-names")) return Number.POSITIVE_INFINITY;
-      let box = parentElement;
-      while (getComputedStyle(box).display.startsWith("inline")) box = box.parentElement;
-      const { paddingLeft, paddingRight } = getComputedStyle(box);
-      return box.clientWidth - Number.parseFloat(paddingLeft) - Number.parseFloat(paddingRight);
-    };
     const found = [];
     for (const line of lines) {
       const text = line.map(({ node, i }) => node.data[i]).join("");
       for (const { 0: part, index } of text.replaceAll("\u00a0", " ").matchAll(new RegExp(source, "g"))) {
         let shown = "";
-        let total = 0;
         let last;
         for (const { node, i } of line.slice(index, index + part.length)) {
           const range = document.createRange();
@@ -148,10 +139,9 @@ export const folded = (page, area = "body", whole = WHOLE) =>
           // 次の行の文字は、前の文字より下で、右には無い（大きさの違う文字は、同じ行でも上の端がずれる）
           if (width && last && top > last.top + 5 && left <= last.left) shown += "|";
           if (width) last = { left, top };
-          total += width;
           shown += node.data[i];
         }
-        if (shown.includes("|") && total < roomOf(line[index].node)) found.push(shown);
+        if (shown.includes("|")) found.push(shown);
       }
     }
     return found;

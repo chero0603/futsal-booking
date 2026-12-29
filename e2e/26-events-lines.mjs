@@ -270,34 +270,31 @@ await step(
   },
 );
 
-await step(
-  "4 面の施設の台帳とスケジュール表は、スマホの狭いマスでも、人数・時刻・日付が切れず、1 行に入るものは途中で折れない",
-  async () => {
-    /** 表のマスで、右が切れている文 */
-    const cut = (page) =>
-      page
-        .locator(".line li, .line li :not(.unseen)")
-        .evaluateAll((cells) =>
-          cells.filter((v) => v.clientWidth && v.scrollWidth > v.clientWidth).map((v) => v.innerText),
-        );
-    const { page: staff } = await openAs(browser, YON_OWNER, {});
-    const guest = await openPage(browser, PHONE);
-    for (const [page, path] of [
-      [staff, "/staff/t/kobushi-yon/schedule"],
-      [guest, "/f/kobushi-yon"],
-    ]) {
-      await page.goto(B + path);
-      await page.locator(".line .event").first().waitFor();
-      for (const width of [320, 360, 390, 430]) {
-        await page.setViewportSize({ width, height: 780 });
-        assert.deepEqual(await cut(page), [], `${path} の幅 ${width}`);
-        await fits(page);
-      }
+await step("4 面の施設の台帳とスケジュール表は、スマホの狭いマスでも、人数・時刻・日付の右が切れない", async () => {
+  /** 表のマスで、右が切れている文 */
+  const cut = (page) =>
+    page
+      .locator(".line li, .line li :not(.unseen)")
+      .evaluateAll((cells) =>
+        cells.filter((v) => v.clientWidth && v.scrollWidth > v.clientWidth).map((v) => v.innerText),
+      );
+  const { page: staff } = await openAs(browser, YON_OWNER, {});
+  const guest = await openPage(browser, PHONE);
+  for (const [page, path] of [
+    [staff, "/staff/t/kobushi-yon/schedule"],
+    [guest, "/f/kobushi-yon"],
+  ]) {
+    await page.goto(B + path);
+    await page.locator(".line .event").first().waitFor();
+    for (const width of [320, 360, 390, 430]) {
+      await page.setViewportSize({ width, height: 780 });
+      assert.deepEqual(await cut(page), [], `${path} の幅 ${width}`);
+      await fits(page);
     }
-    await staff.context().close();
-    await guest.context().close();
-  },
-);
+  }
+  await staff.context().close();
+  await guest.context().close();
+});
 
 await step("台帳は、予約と休業の欄の日時と、月をまたぐ週の期間が、途中で折れない", async () => {
   await whole(owner, `${TOP}/bookings/kobushi-2`, "aside dl", "13:00〜15:00");
