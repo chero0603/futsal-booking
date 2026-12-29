@@ -54,6 +54,8 @@ type Vars = Services & {
   guest: string | null | undefined;
   /** 使う人が替わったという知らせを、この応答で出すか（src/http/opened-by.ts） */
   told: boolean | undefined;
+  /** このスマホで、予約のお知らせの通知を受け取る設定か（src/http/push.ts の pushOf が入れる。調べていない画面では undefined） */
+  isPushOn: boolean | undefined;
   /** ログイン中のスタッフか、サービス管理者の番号（staffSession・adminSession が入れる）。画面の印にだけ使い、使えるかの判断には使わない */
   insider: string | undefined;
 };

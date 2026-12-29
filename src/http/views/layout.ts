@@ -26,6 +26,11 @@ export type Page = {
   turnstile?: boolean | undefined;
   /** アプリに渡す、画面を使っている人の印（http/opened-by.ts の appMarks）。アプリの外では付けない */
   who?: string | undefined;
+  /**
+   * このスマホで、予約のお知らせの通知を受け取る設定か。アプリに渡すと、受け取らないスマホの番号を、送り直さなくなる（app/src/push-token.ts の
+   * keepResending）。調べていない画面と、アプリの外では undefined
+   */
+  isPushOn?: boolean | undefined;
   /** フォームを送った結果の画面か（転送せずに出したもの）。アプリに渡す */
   isAnswer?: boolean;
 };
@@ -43,6 +48,7 @@ export function pageHtml({
   scripts = [],
   turnstile,
   who,
+  isPushOn,
   isAnswer = false,
 }: Page & { css: string }): Html {
   return html`<!doctype html>
@@ -55,7 +61,7 @@ export function pageHtml({
 ${scripts.map((url) => html`<script src="${url}" defer></script>`)}
 ${turnstile ? raw('<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>') : ""}
 </head>
-<body${who === undefined ? "" : html` data-who="${who}"`}${isAnswer ? raw(" data-answer") : ""}>
+<body${who === undefined ? "" : html` data-who="${who}"`}${isPushOn === undefined ? "" : html` data-push="${isPushOn ? "on" : "off"}"`}${isAnswer ? raw(" data-answer") : ""}>
 ${
   frame
     ? html`<header class="head">

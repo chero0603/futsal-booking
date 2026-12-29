@@ -322,6 +322,8 @@ async function turnOnPush() {
   assert.deepEqual(told, [{ type: "push" }]);
   await member.evaluate(pushReply(TOKEN));
 }
+/** 出た画面が、アプリに知らせた、このスマホで受け取る設定か。アプリは、受け取らなければ、番号を Expo に送り直さない */
+const pushTold = () => told.filter(({ type }) => type === "who").map(({ push }) => push);
 const phones = () => q('SELECT "userId" FROM "pushDevice" JOIN "session" ON "id" = "sessionId"');
 
 await step(
@@ -348,13 +350,17 @@ await step(
 
 await step("アプリのマイページで、このスマホの通知をやめて、もう一度、受け取る設定にできる", async () => {
   await member.goto(`${B}/mypage`);
+  told.length = 0;
   await press(member, "通知を受け取るのをやめる");
   await arrive(member, "/mypage#push", "マイページ");
   await member.getByRole("button", { name: "通知でも受け取る" }).waitFor();
   assert.equal(phones().length, 0);
+  assert.deepEqual(pushTold(), [false]);
+  told.length = 0;
   await turnOnPush();
   await member.getByRole("button", { name: "通知を受け取るのをやめる" }).waitFor();
   assert.equal(phones().length, 1);
+  assert.deepEqual(pushTold(), [true]);
 });
 
 /** 会員のスマホへの通知。e2e では、外に送る代わりに、ログに 1 行ずつ出る（PUSH_TRANSPORT=console）。遅れて出る分も待つ */
@@ -413,6 +419,7 @@ await step(
     await press(member, "ログアウト");
     await arrive(member, "/login", "ログイン・会員登録");
     assert.deepEqual(told.filter(isSending), leaving);
+    assert.deepEqual(pushTold(), [false], "このスマホで、通知を受け取らなくなった");
     await guest.goto(`${B}/reservations`);
     told.length = 0;
     await press(guest, "この端末での確認を終える");
