@@ -15,6 +15,8 @@ import {
   addTenant,
   ADMIN,
   answerAs,
+  hasSameCode,
+  hideCode,
   lastCode,
   OWNER,
   rows,
@@ -81,6 +83,8 @@ async function watcher(app: App, email: string) {
   assert.equal(app.mails().length, sent);
   return async () => screen(await tab.get("/login/email/code")).wait;
 }
+/** 割り込めたかと、使っていないコードの数と、画面に出る秒数 */
+type Overlap = { isIn: boolean; left: number; wait: number | undefined };
 /** まだ使っていない、email へのコードの数 */
 const unused = (app: App, email: string) =>
   rows(app, "verification", "identifier").filter(([name]) => new RegExp(`-otp-(.+:)?${email}$`).test(String(name)))
@@ -93,13 +97,14 @@ for (const [kind, emails] of [
   test(`再送の間隔: 新しいコードの送信と、前のコードの照合が、どこで重なっても、使っていないコードがある間だけ残る（${kind}）`, async (t) => {
     const { app, tab, at, reset } = await people(t, { banned: 1 });
     const { send, use } = KINDS[kind];
-    /** 送信か照合の、place 番めの問い合わせの直前に、もう片方を終わりまで動かす。割り込めたかと、使っていないコードの数と、秒数を返す */
-    const overlap = async (email: string, sendsFirst: boolean, place: number) => {
+    /** 送信か照合の、place 番めの問い合わせの直前に、もう片方を終わりまで動かす */
+    const overlap = async (email: string, sendsFirst: boolean, place: number): Promise<Overlap> => {
       reset();
       // メールアドレスの変更は、ログイン中の会員だけができる
       const [mine, other] = kind === "change" ? [tab, tab] : [app.browser(), app.browser()];
       await send(mine, email);
       const otp = lastCode(app);
+      const sent = app.mails().length;
       const wait = await watcher(app, email);
       at(30);
       const both = [() => send(other, email), () => use(mine, otp)];
@@ -112,6 +117,7 @@ for (const [kind, emails] of [
       // 応答の後に続く処理（新しい端末のお知らせ）に割り込むこともある。割り込んだほうが終わるのを待つ
       await app.settle();
       app.hook.before = () => {};
+      if (hasSameCode(app, sent, otp)) return overlap(email, sendsFirst, place);
       return { isIn: count > place, left: unused(app, email), wait: await wait() };
     };
     for (const email of emails)
@@ -250,7 +256,7 @@ test("メールアドレスの変更: ほかの会員のアドレスを入れて
           ? await tab.get("/email/change/code")
           : step === "resend"
             ? await KINDS.change.resend(tab)
-            : await KINDS.change.use(tab, "000000"),
+            : await KINDS.change.use(tab, wrongCode(app)),
       );
     app.hook.before = () => {};
     const end = writtenRows(app.db);
@@ -259,7 +265,8 @@ test("メールアドレスの変更: ほかの会員のアドレスを入れて
         ...screen(res),
         location: res.location,
         headers: [...res.headers.keys()],
-        text: res.text.replace(/<p>[^<]*(?=@example\.jp に6桁)/, "<p>＊"),
+        text: hideCode(res.text).replace(/<p>[^<]*(?=@example\.jp に6桁)/, "<p>＊"),
+        values: { ...screen(res).values, otp: "" },
       })),
       queries: queries.map(({ sql, start }, i) => ({ sql, written: (queries[i + 1]?.start ?? end) - start })),
     };
@@ -335,9 +342,14 @@ for (const kind of ["login", "change", "staff", "admin"] as const) {
             }
             if (place > failFrom) throw new Error("D1 の失敗");
           };
-          const isDone = await works(isRight ? code : wrong);
+          const otp = isRight ? code : wrong;
+          const isDone = await works(otp);
           app.hook.before = () => {};
           await app.settle();
+          if (hasSameCode(app, sent, otp)) {
+            failFrom--;
+            continue;
+          }
           isResent = count > resentAt;
           isHit = count > failFrom + 1;
           // 前のコードで済んだ（変更は、済んだ後の応答だけが失敗することもある）か、済んだ後なので送り直していない

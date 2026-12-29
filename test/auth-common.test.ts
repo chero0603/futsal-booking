@@ -12,6 +12,7 @@ import {
   addTenant,
   adminTab,
   CODE_REFUSED,
+  hideCode,
   inviteStaff,
   lastCode,
   NOT_SENT,
@@ -119,11 +120,11 @@ test("登録も招待もない人にも、コードを間違えたときに同�
       const tab = app.browser();
       assert.equal((await tab.post(`/${who}/login`, { email })).location, `/${who}/login/code`);
       await app.settle();
-      const otp = app.mails().at(-1)?.to === email ? wrongCode(app) : "000000";
+      const otp = wrongCode(app);
       const pages = [screen(await tab.get(`/${who}/login/code`))];
       for (let i = 0; i < 4; i++) pages.push(screen(await tab.post(`/${who}/login/verify`, { otp })));
       // 入れたコードは、比べない
-      return pages.map((page) => ({ ...page, values: {} }));
+      return pages.map((page) => ({ ...page, values: { ...page.values, otp: "" } }));
     };
     const known = await shown(OWNER);
     // 違う・間違えすぎを分けて知らせると、本人がコードを使った後に、使えるアドレスだと分かる（下のテスト）
@@ -177,7 +178,7 @@ function onlooker(app: App, who: (typeof WHO)[number], email: string) {
     ["start", start],
     ["open", () => tab.get(code)],
     ["resend", () => tab.post(`${login}/resend`)],
-    ["wrong", () => tab.post(`${login}/verify`, { otp: app.mails().length ? wrongCode(app) : "000000" })],
+    ["wrong", () => tab.post(`${login}/verify`, { otp: wrongCode(app) })],
   ]);
   return async (step: string) => {
     const starts: number[] = [];
@@ -195,7 +196,7 @@ function onlooker(app: App, who: (typeof WHO)[number], email: string) {
         location: res.location,
         headers: [...res.headers.keys()],
         wait: screen(res).wait,
-        text: res.text.replace(/<p>[^<]*(?=@example\.jp に6桁)/, "<p>＊").replaceAll(/ value="\d{6}"/g, ""),
+        text: hideCode(res.text).replace(/<p>[^<]*(?=@example\.jp に6桁)/, "<p>＊"),
       }
     );
   };

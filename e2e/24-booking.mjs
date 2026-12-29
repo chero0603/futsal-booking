@@ -315,9 +315,12 @@ await step("コードを確かめるまで、そのアドレスが会員か、�
   const seen = [];
   for (const email of [MEMBER, REGULAR, "irie-nobody@example.com"]) {
     const visitor = new Client(UA.iphone);
+    const mark = log.length;
     const sent = await visitor.post(`/login/email?${nextOf(BOOK)}`, { email });
     const page = await visitor.get(sent.location);
-    const wrong = await visitor.post(`/login/email/verify?${nextOf(BOOK)}`, { otp: "000000" });
+    // 違うコードが、届いたコードと偶然に同じにならないようにする。画面を見比べるときは、コードの欄に入れた分だけを伏せる
+    const otp = codeOf(await waitMail((m) => m.to === email, mark)) === "000000" ? "111111" : "000000";
+    const wrong = await visitor.post(`/login/email/verify?${nextOf(BOOK)}`, { otp });
     const resent = await visitor.post(`/login/email/resend?${nextOf(BOOK)}`);
     seen.push(
       [sent, page, wrong, resent].map((res) => ({
@@ -327,7 +330,8 @@ await step("コードを確かめるまで、そのアドレスが会員か、�
         cookies: [...visitor.cookies.keys()],
         text: res.text
           .replace(/<p>[^<]*に6桁のコードを送りました。/, "<p>＊に6桁のコードを送りました。")
-          .replace(/data-wait="\d+"/, 'data-wait="N"'),
+          .replace(/data-wait="\d+"/, 'data-wait="N"')
+          .replace(/(?<=<input id="otp" [^>]* value=")\d+(?=")/, "＊"),
       })),
     );
   }
