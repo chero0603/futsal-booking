@@ -118,6 +118,30 @@ db.prepare(
   `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "note") VALUES ('kobushi-closure', 'kobushi', 'kobushi-A', ?, ?, '点検')`,
 ).run(...at(holiday, 13, 15).map((time) => time.toISOString()));
 
+// ---------- 4 面の施設（スマホでは、表のマスが狭い）----------
+
+const YON_OWNER = "kobushi-yon-owner@example.com";
+addFacility("kobushi-yon", "こぶし四面", [{ email: YON_OWNER, role: "owner" }]);
+openCourts("kobushi-yon", ["A", "B", "C", "D"]);
+const YON = { type: "tournament", prices: { general: { visitor: 12000, member: 10000 } }, minimum: 4 };
+addEntry(
+  addEvent("kobushi-yon", "cup", at(tomorrow, 14, 18), { ...YON, title: "大会", courts: ["A"], capacity: 16 }),
+  10,
+);
+addEntry(
+  addEvent("kobushi-yon", "big", at(tomorrow, 14, 18), { ...YON, title: "大会", courts: ["B"], capacity: 999 }),
+  100,
+);
+addEvent("kobushi-yon", "time", at(tomorrow, 14, 18), {
+  ...YON,
+  title: "14:00〜18:00 1チーム12,000円",
+  courts: ["C"],
+  capacity: 16,
+});
+db.prepare(
+  `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "note") VALUES ('kobushi-yon-closure', 'kobushi-yon', 'kobushi-yon-D', ?, ?, '11月23日（月・祝）まで工事')`,
+).run(...at(tomorrow, 14, 20).map((time) => time.toISOString()));
+
 // ---------- 画面 ----------
 
 const browser = await (process.env.E2E_BROWSER === "webkit" ? webkit : chromium).launch();
@@ -213,7 +237,8 @@ await step(
     const client = new Client(UA.iphone);
     await client.loginByEmail(MEMBER);
     const member = await openPage(browser, PHONE, client);
-    for (const [page, path] of [
+    // isOld は、main の幅を見ない古いブラウザ（css.ts の LARGE_TEXT）と同じにする。週の期間だけは、そのときも折れる
+    for (const [page, path, isOld] of [
       [member, "/reservations"],
       [member, "/reservations?view=past"],
       [member, `/reservations/${ENTRY}/cancel`],
@@ -222,9 +247,13 @@ await step(
       [owner, `${TOP}/customers/kobushi-customer`],
       [owner, `${TOP}/bookings/kobushi-2`],
       [owner, `${TOP}/schedule`],
+      [owner, `${TOP}/schedule`, true],
+      [member, "/f/kobushi"],
+      [member, "/f/kobushi", true],
     ]) {
       await page.goto(B + path);
       await page.waitForLoadState();
+      if (isOld) await page.locator("main").evaluate(({ style }) => style.setProperty("container-type", "normal"));
       for (const [width, times] of [
         [195, 1],
         [320, 2],
@@ -238,6 +267,35 @@ await step(
       }
     }
     await member.context().close();
+  },
+);
+
+await step(
+  "4 面の施設の台帳とスケジュール表は、スマホの狭いマスでも、人数・時刻・日付が切れず、1 行に入るものは途中で折れない",
+  async () => {
+    /** 表のマスで、右が切れている文 */
+    const cut = (page) =>
+      page
+        .locator(".line li, .line li :not(.unseen)")
+        .evaluateAll((cells) =>
+          cells.filter((v) => v.clientWidth && v.scrollWidth > v.clientWidth).map((v) => v.innerText),
+        );
+    const { page: staff } = await openAs(browser, YON_OWNER, {});
+    const guest = await openPage(browser, PHONE);
+    for (const [page, path] of [
+      [staff, "/staff/t/kobushi-yon/schedule"],
+      [guest, "/f/kobushi-yon"],
+    ]) {
+      await page.goto(B + path);
+      await page.locator(".line .event").first().waitFor();
+      for (const width of [320, 360, 390, 430]) {
+        await page.setViewportSize({ width, height: 780 });
+        assert.deepEqual(await cut(page), [], `${path} の幅 ${width}`);
+        await fits(page);
+      }
+    }
+    await staff.context().close();
+    await guest.context().close();
   },
 );
 

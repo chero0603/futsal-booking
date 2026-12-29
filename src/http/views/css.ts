@@ -16,6 +16,12 @@ import { SOCIAL_CSS, SOCIAL_VARIABLES } from "./social-css.ts";
 import { STATS_CSS } from "./stats-css.ts";
 
 /**
+ * スケジュール表と台帳の、マス・コートの名前・週の期間は、狭いので、1 行に入らなければ、囲んだもの（w-one）の中でも折る（折らないと、マスの中では
+ * 右が切れて、読めない）。スマホでは、入るものは、まるごと次の行へ送る。広い画面のマスは、もともと 1 行だけ
+ */
+const NARROW = `:is(.week,.line,.court-names) w-one{white-space:inherit}
+@media (max-width:640px){:is(.week,.line,.court-names) w-one{display:inline-block}}`;
+/**
  * 画面を拡大したときと、文字を大きくしたときは、横にはみ出さないように、囲んだもの（w-one）の中でも折る（keep の中は折らないまま）。1 行に 16 文字も
  * 入らない幅で見分ける。文字だけを大きくしたときは、main の幅で見る。古いブラウザ（2025 年 3 月より前の Safari など）は、main の幅を見ると、
  * はみ出した所を横に送れなくなるので、見ない（送れるようになった後の版だけが、text-autospace を知っている）
@@ -158,7 +164,7 @@ dd,.alert,p{overflow-wrap:anywhere}
 .lines{white-space:pre-line}
 .keep,w-one{white-space:nowrap}
 .unit{display:inline-block;text-decoration:inherit}
-.week w-one{white-space:normal}
+${NARROW}
 ${LARGE_TEXT}
 .rates{width:100%;border-collapse:collapse;font-size:var(--t2);overflow-wrap:anywhere}
 .rates th,.rates td{padding:var(--s2);border:1px solid var(--line);text-align:left}
