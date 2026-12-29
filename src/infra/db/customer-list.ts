@@ -97,8 +97,11 @@ export async function search(db: D1Database, tenantId: string, v: Wanted, page: 
   return { total: found[0]?.total ?? 0, people: found };
 }
 
-/** 書き出すお客さんの、登録の古い順の位置。登録した後は変わらないので、ほかの人が増えても減っても、同じ人を指す */
-const PLACE = `(p."createdAt" || ' ' || p."id")`;
+/**
+ * 書き出すお客さんの、登録の古い順の位置（行を入れた順の番号。文字で比べられるように、けたをそろえる）。登録した後は変わらないので、ほかの人が
+ * 増えても減っても、同じ人を指す。登録した日（createdAt）は、2 人を 1 人にまとめると新しくなるので、使わない（customer-merge.ts）
+ */
+const PLACE = `printf('%016d', p.rowid)`;
 
 /**
  * MAX_EXPORTED 人ずつに分けて書き出すときの、2 つめからのファイルの、はじめの人の位置（starts）。「1,001 人目から」と人数で分けると、順に

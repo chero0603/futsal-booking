@@ -897,13 +897,16 @@ test("使っている最中に情報を消した人も、後で受付を付け�
   const cases = Object.keys(pasts).flatMap((before) =>
     marks.flatMap((statuses) => ["booking", "eventEntry"].map((table) => ({ before, statuses, table }))),
   );
-  /** cases を 1 日に 1 つずつ並べ、受付を erasedAfter 回付けたところで情報を消したときの、その日の「はじめての人」（消さなければ null） */
+  /**
+   * cases を 1 日に 1 つずつ並べ、受付を erasedAfter 回付けたところで情報を消したときの、その日の「はじめての人」（消さなければ null）。
+   * 始まっているかは、データベースの時計で見分けるので、どの日も、もう過ぎた日にする
+   */
   const newcomers = async (erasedAfter: number | null) => {
     const f = facility();
     f.insert("importRun", { id: "r1", tenantId: "t1", createdAt: "" });
     const found = [];
     for (const [i, { before, statuses, table }] of cases.entries()) {
-      const [who, day] = [f.person(`人 ${i}`), addDays(MONDAY, i)];
+      const [who, day] = [f.person(`人 ${i}`), addDays(past, 7 + i)];
       // 前の来店が重ならないように、施設のふさがりは残さない
       pasts[before]?.(f, who);
       f.db.exec(`DELETE FROM "courtUse"`);

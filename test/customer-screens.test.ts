@@ -539,12 +539,16 @@ test("1,000 人を超えたら、ファイルを分ける。合わせると、�
   const { app, tab } = await opened(t, "owner");
   const insert = crowdOf(app);
   app.db.exec("BEGIN");
-  // いちばん新しい人を、表の途中に入れる（ファイルの分け方が、表に入れた順でなく、登録の順になるかを見る）
-  insert.run("c0", "いちばん新しい人", "2");
-  for (let i = 1; i < 1000; i++) insert.run(`c${i}`, `客${i}`, `${1000 + (i % 7)}`);
+  // 後から入れた人ほど、アドレスが前に来る（ファイルの分け方が、アドレスの索引の順でなく、登録の順になるかを見る）
+  const join = (name: string, i: number) => {
+    insert.run(`c${i}`, name, `${1000 + i}`);
+    app.db.prepare(`UPDATE "customer" SET "email" = ? WHERE "id" = ?`).run(`${9999 - i}@example.jp`, `c${i}`);
+  };
+  join("いちばん古い人", 0);
+  for (let i = 1; i < 1000; i++) join(`客${i}`, i);
   app.db.exec("COMMIT");
   assert.deepEqual(csvButtons((await tab.get(LIST)).text), ["全員（1,000 人）を、CSV に書き出す"]);
-  insert.run("last", "いちばん古い人", "0");
+  join("いちばん新しい人", 1000);
   const { text } = await tab.get(LIST);
   assert.equal(lead(text), "お客さんは、1,001 人です。予約か登録の新しい順に、1〜50 人目を出しています。");
   const labels = ["1 つめ（1,000 人）を、CSV に書き出す", "2 つめ（1 人）を、CSV に書き出す"];
@@ -561,8 +565,8 @@ test("1,000 人を超えたら、ファイルを分ける。合わせると、�
     ],
   );
   assert.equal(new Set(files.flatMap(({ lines }) => lines)).size, 1002, "見出しと、1,001 人");
-  assert.equal(files[0]?.lines[1], "いちばん古い人,,,");
-  assert.deepEqual(files[1]?.lines, [HEADINGS, "いちばん新しい人,,,"]);
+  assert.equal(files[0]?.lines[1], "いちばん古い人,,9999@example.jp,");
+  assert.deepEqual(files[1]?.lines, [HEADINGS, "いちばん新しい人,,8999@example.jp,"]);
   assert.deepEqual(exports(app), [`${BY} / 全員、1,000 人`, `${BY} / 全員、1 人`]);
 });
 

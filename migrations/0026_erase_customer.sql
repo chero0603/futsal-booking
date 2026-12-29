@@ -71,8 +71,9 @@ begin
     select "id" from "booking" where "customerId" = old."id" and "tenantId" = old."tenantId"
     union all select "id" from "eventEntry" where "customerId" = old."id" and "tenantId" = old."tenantId"
   );
-  -- はじめて受付が済んだ 1 件に付ける。無ければ、いちばん後の 1 件（使っている最中のもの。後で受付を付けるか、来なかったのを直したときに
-  -- 数える）に付ける。取り込んだお客さんには付けない
+  -- はじめて受付が済んだ 1 件に付ける。無ければ、始まっているもののうち、いちばん後の 1 件（使っている最中のもの。後で受付を付けるか、
+  -- 来なかったのを直したときに数える）に付ける。まだ始まっていないものは、退会では、この後に取り消すので、後に回す。取り込んだお客さんには
+  -- 付けない
   update "booking" set "firstUntil" = coalesce((
       select strftime('%Y-%m-%dT%H:%M:%fZ', date(min("createdAt"), '+9 hours'), '-9 hours') from "booking"
         where "customerId" = old."id" and "tenantId" = old."tenantId" and "source" = 'import'
@@ -84,7 +85,9 @@ begin
         union all
         select n."id", e."startAt", n."status" from "eventEntry" n join "event" e on e."id" = n."eventId"
           where n."customerId" = old."id" and n."tenantId" = old."tenantId" and n."status" <> 'canceled'
-      ) order by "status" <> 'arrived', iif("status" = 'arrived', "startAt", null), "startAt" desc, "id" limit 1
+      ) order by "status" <> 'arrived',
+        iif("status" = 'arrived' or "startAt" > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), "startAt", null), "startAt" desc, "id"
+        limit 1
     );
   update "eventEntry" set "firstUntil" = coalesce((
       select strftime('%Y-%m-%dT%H:%M:%fZ', date(min("createdAt"), '+9 hours'), '-9 hours') from "booking"
@@ -97,7 +100,9 @@ begin
         union all
         select n."id", e."startAt", n."status" from "eventEntry" n join "event" e on e."id" = n."eventId"
           where n."customerId" = old."id" and n."tenantId" = old."tenantId" and n."status" <> 'canceled'
-      ) order by "status" <> 'arrived', iif("status" = 'arrived', "startAt", null), "startAt" desc, "id" limit 1
+      ) order by "status" <> 'arrived',
+        iif("status" = 'arrived' or "startAt" > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), "startAt", null), "startAt" desc, "id"
+        limit 1
     );
   insert into "customer" ("id", "tenantId", "name", "phone", "createdAt")
     select 'nobody:' || old."tenantId", old."tenantId", '', '', '2000-01-01T00:00:00.000Z'

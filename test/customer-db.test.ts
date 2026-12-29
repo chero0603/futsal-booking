@@ -839,13 +839,13 @@ async function leave({ ownBookings }: Db, who: Booker, meanwhile: (seen: Seen) =
   const mail = { to: "taro@example.jp", subject: "退会", text: "" };
   return ownBookings.leave(who, seen, cancels, bookerLog(who.userId).actor, mail, NOW);
 }
-/** 金曜の 19〜21 時の、C コートのイベントに、who が 2 人で申し込む */
-async function join({ events, entries }: Db, who: Booker) {
-  const eventId = (await events.add("t1", event(), STAFF)) ?? assert.fail();
+/** 金曜の 19〜21 時の（over で変えられる）、C コートのイベントに、who が 2 人で申し込む */
+async function join({ events, entries }: Db, who: Booker, over: Parameters<typeof event>[0] = {}, now = NOW) {
+  const eventId = (await events.add("t1", event(over), STAFF)) ?? assert.fail();
   const found = (await events.find("t1", eventId)) ?? assert.fail();
   const counts = { general: 2 };
   const v = { event: { ...found, courtIds: ["C"] }, customer: { ...TARO, ...who }, counts, price: 3000, fees: [] };
-  const id = await entries.add("t1", v, { ...bookerLog(who.userId), detail: "" }, noMail, NOW);
+  const id = await entries.add("t1", v, { ...bookerLog(who.userId), detail: "" }, noMail, now);
   return { eventId, id: id ?? assert.fail("申し込みが入らない") };
 }
 const dayBefore = "2026-12-23";
@@ -994,6 +994,36 @@ test("見た後に、残っている予約がどう変わっても、退会せ�
       left.every(([status, startAt]) => status === "canceled" || (startAt && String(startAt) < NOW.toISOString())),
       name,
     );
+  }
+});
+
+test("使っている最中に、先の予約と申し込みも残して退会した人も、後で受付を付ければ、「はじめての人」に数える", async () => {
+  // 始まっているかは、データベースの時計で見分ける（使っている NOW は過ぎた日、先の予約は、まだ来ない日）
+  const [asked, future] = [new Date("2026-12-22T00:00:00.000Z"), "2099-01-05"];
+  const visited = { status: "arrived", cancelFee: null, detail: "" } as const;
+  const today = { first: dayBefore, last: dayBefore };
+  for (const using of ["booking", "eventEntry"] as const) {
+    const db = facilityDb();
+    const taro = db.addUser("u1", "taro@example.jp");
+    /** date の 14 時からの、コートの予約か、イベントの申し込みを入れて、その ID を返す */
+    const use = async (table: typeof using, date: string) => {
+      const times = [{ ...span(h(14), h(15), date), detail: "" }];
+      if (table === "eventEntry") return (await join(db, taro, { times }, asked)).id;
+      const added = await reserve(db, taro, 14, { date, now: asked });
+      return typeof added === "object" ? added.id : assert.fail(added);
+    };
+    const id = await use(using, dayBefore);
+    for (const table of ["booking", "eventEntry"] as const) await use(table, future);
+    assert.equal(await leave(db, taro), true);
+    const left = [...db.rows("booking", "id", "status"), ...db.rows("eventEntry", "id", "status")];
+    assert.deepEqual(
+      new Set(left.map(([each, status]) => [each === id, status].join())),
+      new Set(["true,booked", "false,canceled"]),
+    );
+    if (using === "booking") assert.ok(await db.bookings.visit("t1", booked(id), visited, STAFF));
+    else assert.ok(await db.entries.visit("t1", entered(id), visited, STAFF));
+    const { now } = await db.stats.read("t1", { now: today, before: today });
+    assert.deepEqual([now.uses?.arrived, now.uses?.newcomers], [1, 1], using);
   }
 });
 
@@ -1225,6 +1255,35 @@ test("2 人をまとめると、登録した日は、新しいほうになる（
     putCustomer(db.db, "b", { createdAt: b });
     assert.equal(await merge(db), true);
     assert.deepEqual(db.rows("customer", "id", "createdAt"), [["a", "2026-12-01"]]);
+  }
+});
+
+test("分けたファイルを書き出している間に 2 人をまとめても、残った人は、どれか 1 つのファイルに、1 回だけ出る", async () => {
+  const wanted = { keys: searchKeys(""), narrow: null };
+  // 1 つめのファイルにいる a に、2 つめのファイルにいる b をまとめる。どちらのファイルを先に書き出しても、a は 1 つめにだけ出る
+  for (const order of [
+    ["1 つめ", "2 つめ"],
+    ["2 つめ", "1 つめ"],
+  ]) {
+    const db = facilityDb();
+    putCustomer(db.db, "a", { createdAt: "2026-01-01" });
+    db.db.exec("BEGIN");
+    for (let i = 0; i < 999; i++) putCustomer(db.db, `客${i}`, { createdAt: "2026-02-01" });
+    db.db.exec("COMMIT");
+    putCustomer(db.db, "c", { createdAt: "2026-12-01" });
+    putCustomer(db.db, "b", { createdAt: "2026-12-02" });
+    const { total, starts } = await db.customers.fileStarts("t1", wanted);
+    const [second = "", ...rest] = starts;
+    assert.deepEqual([total, rest], [1002, []]);
+    const files: Record<string, string[]> = {};
+    for (const part of order) {
+      const people = await exported(db, part === "1 つめ" ? { until: second } : { from: second });
+      files[part] = people.map(([name = ""]) => name);
+      if (part === order[0]) assert.equal(await merge(db), true);
+    }
+    assert.deepEqual([files["1 つめ"]?.length, files["1 つめ"]?.[0]], [1000, "a"], order[0]);
+    // b は、まとめる前に 2 つめを書き出したときだけ、出ている
+    assert.deepEqual(files["2 つめ"], order[0] === "1 つめ" ? ["c"] : ["c", "b"], order[0]);
   }
 });
 
