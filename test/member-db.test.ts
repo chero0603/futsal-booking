@@ -533,16 +533,19 @@ test("予告も削除も、途中で失敗したら何も変わらず、次の�
   assert.deepEqual([f.ids(), f.mails()], [["b"], [`a@example.jp ${ERASED_MAIL}`]]);
 });
 
-test("消す直前にログインした会員は、消えず、消したというメールも届かない。同じ回の処理が 2 回動いても、メールは増えない", async () => {
+test("消す直前にログインした会員と、停止された会員は、消えず、消したというメールも届かない。同じ回の処理が 2 回動いても、メールは増えない", async () => {
   const f = unused();
-  for (const id of ["a", "b"]) f.member(id);
+  for (const id of ["a", "b", "c"]) f.member(id);
   await f.sweep();
   await f.sweep();
-  assert.deepEqual(f.take().sort(), noticeTo("a", "b"));
-  beforeBatch(f, 'DELETE FROM "user"', () => f.login("a", iso("2028-01-01", 3)));
+  assert.deepEqual(f.take().sort(), noticeTo("a", "b", "c"));
+  beforeBatch(f, 'DELETE FROM "user"', () => {
+    f.login("a", iso("2028-01-01", 3));
+    f.db.exec(`UPDATE "user" SET "banned" = 1 WHERE "id" = 'c'`);
+  });
   await f.sweep("2028-01-01");
   await f.sweep("2028-01-01");
-  assert.deepEqual([f.ids(), f.mails()], [["a"], [`b@example.jp ${ERASED_MAIL}`]]);
+  assert.deepEqual([f.ids(), f.mails()], [["a", "c"], [`b@example.jp ${ERASED_MAIL}`]]);
 });
 
 test("1 日に予告するのも消すのも、100 人まで。残りは次の日。予約の多い会員が続いたら、100 人より少なくても、残りは次の日に消す", async () => {
