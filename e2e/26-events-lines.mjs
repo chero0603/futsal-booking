@@ -123,6 +123,7 @@ db.prepare(
 const YON_OWNER = "kobushi-yon-owner@example.com";
 addFacility("kobushi-yon", "こぶし四面", [{ email: YON_OWNER, role: "owner" }]);
 openCourts("kobushi-yon", ["A", "B", "C", "D"]);
+db.exec(`UPDATE "court" SET "name" = 'D（17:00〜22:00）' WHERE "id" = 'kobushi-yon-D'`);
 const YON = { type: "tournament", prices: { general: { visitor: 12000, member: 10000 } }, minimum: 4 };
 addEntry(
   addEvent("kobushi-yon", "cup", at(tomorrow, 14, 18), { ...YON, title: "大会", courts: ["A"], capacity: 16 }),
@@ -270,11 +271,11 @@ await step(
   },
 );
 
-await step("4 面の施設の台帳とスケジュール表は、スマホの狭いマスでも、人数・時刻・日付の右が切れない", async () => {
-  /** 表のマスで、右が切れている文 */
+await step("4 面の施設の台帳とスケジュール表は、スマホでも、マスの文とコートの名前の右が切れない", async () => {
+  /** 表のマスとコートの名前で、右が切れている文 */
   const cut = (page) =>
     page
-      .locator(".line li, .line li :not(.unseen)")
+      .locator(".line li, .line li :not(.unseen), .court-names b")
       .evaluateAll((cells) =>
         cells.filter((v) => v.clientWidth && v.scrollWidth > v.clientWidth).map((v) => v.innerText),
       );
