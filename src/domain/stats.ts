@@ -118,9 +118,12 @@ export function usedRate({ open, used, closed }: Minutes) {
   return lent ? rateOf(used, lent) : null;
 }
 
-/** 期間と、営業時間の控えのある日（はじめて控えた日から、最後に控えた日まで。間の日は、必ずある）。控えが無ければ null */
+/**
+ * 期間と、毎晩の控えが済んだ日（はじめの日から、終わりの日まで。間の日も、済んでいる）。まだ済んだ日が無ければ null。すべての施設に共通で、
+ * 利用を停止していた施設の分は、済んだ日でも無い（定休日と同じく、営業時間に入らない）
+ */
 export type Records = { span: Span; recorded: Span | null; today: string };
-/** 控えの無い日が 1 日でもあれば、残りの日だけの数を、期間の数に見せないように、出さない */
+/** 控えの済んでいない日が 1 日でもあれば、残りの日だけの数を、期間の数に見せないように、出さない */
 export function usageOf(minutes: Minutes, { span, recorded, today }: Records): Figure {
   if (!recorded) return missing("営業時間の記録が、まだありません。毎朝、前の日の分が入ります。");
   if (span.first < recorded.first || recorded.last < span.last)
