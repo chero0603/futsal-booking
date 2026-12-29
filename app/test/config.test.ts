@@ -243,6 +243,18 @@ test("ストア用のアプリを開ける URL の形は、このアプリのも
   ]);
 });
 
+test("現在地を調べる部品（expo-location）は、Android のアプリだけに入る。iPhone では、画面のブラウザが調べるので、使わない部品のために、Apple に許可の文を求められないようにする", (t) => {
+  const root = copyApp(t, {});
+  const isLinked = (platform: string) => {
+    const link = "node_modules/expo-modules-autolinking/bin/expo-modules-autolinking.js";
+    const { status, stdout, stderr } = run(root, [link, "resolve", "--platform", platform, "--json"]);
+    assert.equal(status, 0, stderr);
+    assert.match(stdout, /"packageName":"expo-camera"/);
+    return stdout.includes('"packageName":"expo-location"');
+  };
+  assert.deepEqual(["android", "apple"].map(isLinked), [true, false]);
+});
+
 test("Maven から取る部品の許可を書き写した一覧（MAVEN）は、今の部品の版のもの", () => {
   const gradle = readParts("build.gradle");
   assert.deepEqual(
