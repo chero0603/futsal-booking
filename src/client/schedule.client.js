@@ -120,10 +120,14 @@
   }
 
   /**
-   * 直している休業を、ほかの人がやめたか。欄の無い、もうないと知らせる台帳（closures.ts の toTable）に移されている。欄の URL を開き直しても、
-   * 同じ台帳が開く
+   * 直しているものを、もう直せないか。ほかの人が休業をやめたら、もうないと知らせる台帳（closures.ts の toTable）に、予約を取り消すか
+   * 「来なかった」にしたら、その予約の画面（edit.ts の current）に移されていて、欄が無い。欄の URL を開き直しても、同じ画面が開く。
+   * ログインが切れたときの画面とは、台帳の表があることで見分ける。料金をすべて消した後に、最後の休業をやめると、表も無くなるので、
+   * もうないという知らせ（done）でも見分ける
    */
-  const isGone = ({ url }) => new URL(url).searchParams.get("done") === "gone";
+  const isGone = (page, { url }) =>
+    !page.querySelector("form[data-draft]") &&
+    (page.querySelector("[data-fresh]") || new URL(url).searchParams.get("done") === "gone");
 
   /** いまの URL の画面を取り直して、出す。台帳の欄があれば、その内容（draftOf）を送り、欄も直す */
   async function load() {
@@ -146,7 +150,7 @@
       }
       // 台帳の表をつかんで動かしている間（ledger-drag.client.js）は、置く先が分からなくならないように、表はそのままにする
       const isDragging = document.querySelector(".dragging") !== null;
-      if (form && isGone(response)) {
+      if (form && isGone(page, response)) {
         // 「戻る」で、もう使えない欄に戻らないように、置き換える
         if (!isDragging) location.replace(form.action);
         return;
