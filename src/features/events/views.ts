@@ -155,6 +155,10 @@ ${v.scope}
 <a class="btn btn-plain" href="${v.back}">やめる</a>
 </form>`;
 
+/** 押すと電話をかけられる電話番号。name は、見た目のクラス。名簿から取り込んだ人には、番号も無い人がいる */
+const phoneLink = (phone: string, name: string) =>
+  phone ? html`<a class="${name}" href="${telHref(phone)}">${phone}</a>` : "電話番号なし";
+
 /** 1 件の申し込み。code は、受付番号（情報を消したお客さんなら null）、cancel は、取り消す画面（もう取り消せなければ null） */
 type Entry = Visits & {
   name: string;
@@ -167,7 +171,7 @@ type Entry = Visits & {
 };
 const entryRow = (v: Entry) => html`<li id="e-${v.id}"${v.state ? html` class="done"` : ""}>
 <div class="full"><strong id="n-${v.id}">${v.name}</strong>${cautionBand(v.caution)}</div>
-<span>${v.phone}</span>
+<span>${v.code ? phoneLink(v.phone, "keep") : ""}</span>
 <span>${v.people}</span>
 <span class="price">${v.price}</span>
 <span>${v.code ? html`<small>受付番号</small> <span class="keep">${v.code}</span>` : ""}</span>
@@ -175,13 +179,10 @@ ${visitForm(v, v.cancel)}
 </li>`;
 
 /** people は、人数。まとめて中止した分は、回ごとの日付と人数 */
-export type Person = { name: string; phone: string | Html; people: string };
+export type Person = { name: string; phone: string; people: string };
 const personRow = ({ name, phone, people }: Person) =>
-  html`<li><div><strong>${name}</strong><br><span class="sub">${phone}</span></div><span>${people}</span></li>`;
+  html`<li><div><strong>${name}</strong><br><span class="sub">${phoneLink(phone, "btn btn-small")}</span></div><span>${people}</span></li>`;
 
-/** 押すと電話をかけられる電話番号。名簿から取り込んだ人には、番号も無い人がいる */
-export const phoneLink = (phone: string) =>
-  phone ? html`<a class="btn btn-small" href="${telHref(phone)}">${phone}</a>` : "電話番号なし";
 /** メールが届かないので、電話で知らせる人（1 人もいなければ、出さない）。hint は、何が届かないか */
 export const callsView = (hint: string, calls: Person[]) =>
   calls.length

@@ -114,6 +114,22 @@ test("毎晩の処理が止まった日があれば、次の回に、抜けた�
   assert.deepEqual(recorded(db), filled, "同じ日も、前の日も、2 回は控えない");
 });
 
+test("利用を停止している施設の分は、控えない。控えるときに停止していれば、その前の日の分も、補う日の分も入らない。再開すると、次から控える", async () => {
+  const db = facilityDb();
+  await lend(db, "A", [EVERY_DAY, 10, 20]);
+  await lend(db, "Z", [EVERY_DAY, 10, 12], { tenantId: "t2" });
+  db.db.exec(`UPDATE "court" SET "hidden" = 1 WHERE "id" NOT IN ('A', 'Z')`);
+  const disabledAt = db.db.prepare(`UPDATE "tenant" SET "disabledAt" = ? WHERE "id" = 't1'`);
+  disabledAt.run(after(FRIDAY).toISOString());
+  await recordCourtDays(db.binding, after(FRIDAY));
+  assert.deepEqual(recorded(db), [`${FRIDAY} Z 120`], "ほかの施設は控える");
+  await recordCourtDays(db.binding, after(SUNDAY));
+  assert.deepEqual(recorded(db), [`${FRIDAY} Z 120`, `${SATURDAY} Z 120`, `${SUNDAY} Z 120`]);
+  disabledAt.run(null);
+  await recordCourtDays(db.binding, after("2026-12-28"));
+  assert.deepEqual(recorded(db).slice(3), ["2026-12-28 A 600", "2026-12-28 Z 120"]);
+});
+
 test("同じ日の処理が同時に 2 つ動いても、同じ日を 2 回控えない", async () => {
   const db = facilityDb();
   await lend(db, "A", [[5], 10, 12]);

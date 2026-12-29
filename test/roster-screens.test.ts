@@ -74,6 +74,22 @@ test("名簿には、申し込んだ順に、名前・電話番号・人数の�
   assert.match((await tab.get(location ?? "")).text, /<p>申し込みは、まだありません。<\/p>/);
 });
 
+test("名簿の電話番号は、押すと電話をかけられる。番号の無い人は「電話番号なし」", async (t) => {
+  const { app, tab, path } = await withEntries(t);
+  // 名簿から取り込んだ人には、電話番号も無い人がいる
+  put(app, path, "import", { name: "番号の 無い人", phone: "", email: null });
+  app.db.exec(`UPDATE "customer" SET "phone" = '03-1234-5678' WHERE "name" = '鈴木 花子'`);
+  const { text } = await tab.get(path);
+  assert.deepEqual(
+    roster(text).map((row) => row.split(" ").slice(0, 3).join(" ")),
+    ["番号の 無い人 電話番号なし", "山田 太郎 09000000001", "鈴木 花子 03-1234-5678"],
+  );
+  assert.deepEqual(names(text, /<a class="keep" href="(tel:[^"]*">[^<]*)</g), [
+    'tel:09000000001">09000000001',
+    'tel:0312345678">03-1234-5678',
+  ]);
+});
+
 test("情報を消したお客さんの申し込みは、名簿に「情報を消したお客さん」と出て、電話番号と受付番号は出ない。受付・取り消し・イベントの中止は、ほかの人と同じようにできる", async (t) => {
   const { app, tab, path, taro, entry } = await withEntries(t);
   const [first = "", second] = codes(app);
@@ -107,7 +123,7 @@ test("名簿で、受付・来なかった・元に戻すができる。押し�
     const html = (await tab.get(path)).text;
     const found = new RegExp(`<li id="e-${id}"[^>]*>(.*?)</li>`, "s").exec(html)?.[1] ?? assert.fail("行が無い");
     const [state = null] = names(joined(found), /<form [^>]*><strong>([^<]*)</g);
-    return [state, ...names(found, /<button [^>]*>([^<]*)</g), ...names(found, /<a [^>]*>([^<]*)</g)];
+    return [state, ...names(found, /<button [^>]*>([^<]*)</g), ...names(found, /<a class="btn [^>]*>([^<]*)</g)];
   };
   assert.deepEqual(await row(taro), [null, "取り消す"], "前の日までは、受け付けない");
   t.mock.timers.setTime(timeOf(FRIDAY, 0).getTime());
@@ -437,21 +453,24 @@ test("イベントを中止すると、足した申し込みも取り消しに�
   await add(tab, path, { ...GORO, "n-general": "2" });
   const gone = addedId(await add(tab, path, { ...GORO, name: "先に やめた人" }));
   await add(tab, path, { ...GORO, name: "高橋 三郎", email: "saburo@example.jp" });
+  // 名簿から取り込んだ人には、電話番号も無い人がいる
+  put(app, path, "import", { name: "番号の 無い人", phone: "", email: null });
   await press(tab, `${path}/entries/${gone}/cancel`, "施設の都合で、0円で取り消す");
   t.mock.timers.tick(1000);
   assert.doesNotMatch((await tab.get(path)).text, /電話で知らせる人/);
   const confirm = await tab.get(`${path}/cancel`);
   assert.match(
     plain(confirm.text),
-    /メールアドレスの無い 1 件には、届きません。中止した後の画面に、電話番号の一覧を出します。/,
+    /メールアドレスの無い 2 件には、届きません。中止した後の画面に、電話番号の一覧を出します。/,
   );
   await button(tab, confirm.text, "中止する")();
   const page = await tab.get(path);
   const calls = /<section id="calls">(.*?)<\/section>/s.exec(page.text)?.[1] ?? assert.fail("一覧が無い");
   assert.equal(
     plain(calls),
-    "電話で知らせる人 メールアドレスが無いので、中止のメールは届いていません。 田中 五郎 09000000005 一般 2人",
+    "電話で知らせる人 メールアドレスが無いので、中止のメールは届いていません。 番号の 無い人 電話番号なし 一般 1人 田中 五郎 09000000005 一般 2人",
   );
+  assert.deepEqual(names(calls, /<a [^>]*href="([^"]*)"/g), ["tel:09000000005"], "押すと電話をかけられる");
   assert.doesNotMatch(page.text, /申し込みを足す/);
   await app.settle();
   const notified = app.mails().filter(({ subject }) => /中止/.test(subject));

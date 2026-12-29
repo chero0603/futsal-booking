@@ -26,6 +26,7 @@ export const LIST_CSS = `
 .visits .done{background:var(--ground)}
 :is(.visits,.people,.events) .full a{display:inline-block;padding:var(--s2) 0;font-weight:700}
 :is(.events,.people)+.actions,.actions+.people{margin-top:var(--s4)}
+.roster li>span>a{display:inline-block;padding:var(--s3) 0}
 .visits .do:has(button+button) strong{flex-basis:100%}
 :is(.log,.events) li{display:flex;flex-wrap:wrap}
 :is(.log,.events) :is(.full,.do){flex-basis:100%}
@@ -37,6 +38,7 @@ export const LIST_CSS = `
 .entries .full,.entries .do{grid-column:auto;margin:0}
 .visits li{grid-template-columns:124px 136px 1fr 110px 160px 340px}
 .roster li{grid-template-columns:1fr 112px 150px 80px 150px 330px}
+.roster li>span>a{padding:0}
 .visits .price{text-align:right}
 .visits .rest{grid-column:4/-1}
 .events li{display:grid;grid-template-columns:320px 5fr 4fr 200px 192px}
