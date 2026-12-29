@@ -30,6 +30,7 @@ import {
 import { T0 } from "./helpers.ts";
 import { type App, startApp } from "./app.ts";
 import { log } from "./booking.ts";
+import { DAILY, runCron } from "./cron.ts";
 import { FRIDAY, h, names, plain } from "./ledger.ts";
 import { enter, termsOf, umi } from "./reserve.ts";
 
@@ -765,6 +766,18 @@ for (const [count, hasLine] of [
     assert.deepEqual(rows(app, "user", "id"), []);
   });
 
+test("退会: 1 日までは、毎日の掃除の後に、残っていた画面でもう一度押しても、退会したと案内する。番号が記録から消えた後は、ログインを求める", async (t) => {
+  const { app, tab } = await booker(t);
+  const sent = sentBy((await tab.get(LEAVE)).text);
+  assert.equal((await tab.post(LEAVE, sent)).location, "/login?done=deleted");
+  t.mock.timers.tick(DAY);
+  await runCron(app, DAILY);
+  assert.equal((await tab.post(LEAVE, sent)).location, "/login?done=deleted");
+  t.mock.timers.tick(1);
+  await runCron(app, DAILY);
+  assert.equal((await tab.post(LEAVE, sent)).location, "/login");
+});
+
 test("退会: ログインしていない人が、退会していない会員の番号を送っても、退会したとは案内しない", async (t) => {
   const { app } = await booker(t);
   addMember(app, { id: "u2", email: "jiro@example.jp", phoneNumber: null });
@@ -1150,7 +1163,7 @@ test("退会の案内: ログインしていなくても開け、サービスの
     /予約とイベントの申し込みの記録（日時・コート・料金・キャンセル料・人数・状態。取り消したものも）：施設の記録として残ります。お名前・連絡先・チーム名・メモ・受付番号は消えるので、このサービスの記録だけでは、だれのものか分かりません。/,
     /会員のものと分からないお名前と連絡先（[^）]*）：期限を決めずに残ります。施設のスタッフがお客さんについて書いたメモも同じです。/,
     /予約した施設が、退会の前に書き出したお客さんの一覧のファイル（お名前・電話番号・メールアドレス・メンバーの期限・来店の回数など）：施設が持っているので、このサービスからは消せません。/,
-    /操作の記録（[^）]*）：365日/,
+    /操作の記録（操作・日時・端末の種類など）：365日。会員の番号は、2日ほどで消します。/,
     /控え：長くて1か月/,
   ])
     assert.match(kept, part);

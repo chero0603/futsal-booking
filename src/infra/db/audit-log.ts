@@ -96,8 +96,11 @@ const historyRow = z.object({
   createdAt: z.string(),
 });
 
+const targetType = z.custom<TargetType>((v) => typeof v === "string" && isTargetType(v));
+
 const entryRow = historyRow.extend({
   actorId: z.string(),
+  targetType,
   targetId: z.string(),
   reason: z.string().nullable(),
   detail: z.string().nullable(),
@@ -106,7 +109,7 @@ const entryRow = historyRow.extend({
 
 const tenantRow = historyRow.extend({
   actor: z.string().nullable(),
-  targetType: z.custom<TargetType>((v) => typeof v === "string" && isTargetType(v)),
+  targetType,
   targetId: z.string(),
   target: z.string().nullable(),
   role: z.enum(TENANT_ROLE_IDS).nullable(),
@@ -154,14 +157,14 @@ export const auditLogStore = (db: D1Database) => ({
 
   /**
    * 新しい順に 1 ページ分返す。page は 1 から。actor は、管理者・スタッフならメールアドレス、会員なら ID
-   * （会員の連絡先は一覧に出さない）
+   * （会員の連絡先は一覧に出さない）。もういない会員とお客さんは、1 日たつと番号も消えて、空になる（retention.ts の forgetIds）
    */
   list: async (page: number, filter: AuditFilter) => {
     const condition = where(filter);
     const rows = await all(
       db
         .prepare(
-          `SELECT l."action", l."actorType", l."actorId", l."targetId", l."device", l."reason", l."detail", l."createdAt",
+          `SELECT l."action", l."actorType", l."actorId", l."targetType", l."targetId", l."device", l."reason", l."detail", l."createdAt",
              coalesce(a."email", s."email", l."actorId") AS "actor"
            FROM "auditLog" l
            LEFT JOIN "adminUser" a ON l."actorType" = 'admin' AND a."id" = l."actorId"
