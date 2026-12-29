@@ -6,8 +6,10 @@ import { test, type TestContext } from "node:test";
 import { narrowedBy, searchKeys } from "../src/domain/customer.ts";
 import { mergedBy } from "../src/domain/customer-merge.ts";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
+import { eraseLine } from "../src/domain/retention.ts";
 import { type Counted, figuresOf, type HourCount, type Spans } from "../src/domain/stats.ts";
 import { awayDays, type CancelCount } from "../src/domain/stats-details.ts";
+import { eraseCustomers } from "../src/infra/db/retention.ts";
 import { tenantStore } from "../src/infra/db/tenants.ts";
 import { booked, booking, event, facilityDb, h, log, noMail, span, STAFF } from "./booking.ts";
 import { beforeBatch } from "./d1.ts";
@@ -877,6 +879,44 @@ test("だれの情報を消しても、「数字」と内訳は、どの期間�
     assert.deepEqual(marks, new Set(["null", "9999", "T15:00:00.000Z"]), `見本 ${seed}`);
   }
   assert.ok(newcomers > 100, "はじめての人が、見本に少ない");
+});
+
+test("6 か月使っていない人の情報を、毎晩、自動で消していっても、「数字」と内訳は、どの期間でも変わらない", async () => {
+  let nights = 0;
+  for (const seed of [317, 318]) {
+    const f = facility();
+    const rnd = dice(seed);
+    mixed(f, rnd);
+    withImports(f, rnd);
+    // よく来る人ばかりなので、半分の人は、その人ごとに決めた日より後は、来ていないことにする（その予約は、ほかの人のものにする）
+    for (const [i, [id]] of f
+      .rows("customer", "id", "name")
+      .filter(([, name]) => name !== "")
+      .entries()) {
+      if (i % 2) continue;
+      const until = timeOf(addDays("2026-06-01", rnd(180)), 0).toISOString();
+      f.db
+        .prepare(
+          `UPDATE "booking" SET "customerId" = '人 29' WHERE "customerId" = ? AND "startAt" >= ? AND "tenantId" = 't1'`,
+        )
+        .run(String(id), until);
+      f.db
+        .prepare(`UPDATE "eventEntry" SET "customerId" = '人 29' WHERE "customerId" = ? AND "tenantId" = 't1' AND "eventId" IN
+        (SELECT "id" FROM "event" WHERE "startAt" >= ?)`)
+        .run(String(id), until);
+    }
+    const before = await numbers(f);
+    const people = () => f.rows("customer", "name").filter(([name]) => name !== "").length;
+    for (let today = "2026-12-05"; today < "2027-07-10"; today = addDays(today, 53)) {
+      const had = people();
+      await eraseCustomers(f.binding, "on", eraseLine(today), () => {});
+      if (people() === had) continue;
+      nights++;
+      for (const [i, one] of (await numbers(f)).entries()) assert.deepEqual(one, before[i], `見本 ${seed} ${today}`);
+    }
+    assert.equal(people(), 0);
+  }
+  assert.ok(nights >= 8, `消した夜が、見本に少ない（${nights}）`);
 });
 
 test("使っている最中に情報を消した人も、後で受付を付ければ、消さなかったときと同じだけ「はじめての人」に数える。来なかったと付けて、後で直しても同じ", async () => {

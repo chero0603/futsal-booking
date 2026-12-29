@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type CustomerFilter, narrowedBy } from "../src/domain/customer.ts";
 import { awayDays } from "../src/domain/stats-details.ts";
+import { eraseLine } from "../src/domain/retention.ts";
+import { eraseCustomers } from "../src/infra/db/retention.ts";
 import { cleanup } from "../src/infra/db/cleanup.ts";
 import { recordCourtDays } from "../src/infra/db/court-days.ts";
 import { mergedBy, type Twin } from "../src/domain/customer-merge.ts";
@@ -76,6 +78,7 @@ test("本人の予約と、お客さんの予約を読むときは、ほかの�
     expiring: listed("expiring"),
     lapsed: listed("lapsed"),
     caution: listed("caution"),
+    erasing: listed("erasing"),
   };
   // 予約とイベントの申し込みとキャンセル待ち（表の別名は b・v・n・w）は、お客さんか、ID か、枠の時刻か、イベントで引く
   const USES = "b|v|n|w|booking|eventEntry|eventWait";
@@ -105,7 +108,29 @@ test("お客さんを書き出すときと、そのファイルの境目を決�
     await check("lapsed", read("lapsed"), ["p", "tenantId"]);
     await check("lapsed", read("lapsed"), ["v|n", "customerId|eventId"]);
     await check("lapsed", read("lapsed"), ["booking|e", "startAt"], ">");
+    // 30 日以内に消える人は、施設のお客さんを 1 人ずつ見て、その人の利用と、直した記録だけを引く
+    await check("erasing", read("erasing"), ["customer", "tenantId"]);
+    await check("erasing", read("erasing"), ["b|n|w|l", "customerId|targetId"]);
+    await check("erasing", read("erasing"), ["e", "id"]);
   }
+});
+
+test("使われていないお客さんの情報を消すときは、数えるだけのときも、1 人ずつの利用と、直した記録だけを引く。ほかの人の分は読まない", async () => {
+  const { binding, db, check, id } = await opened();
+  // 会員でない、長く使っていない人（消す文まで進む）
+  putCustomer(db, "old", { createdAt: "2020-01-01T00:00:00.000Z" });
+  for (const mode of ["count", "on"] as const) {
+    const run = () => eraseCustomers(binding, mode, eraseLine("2026-12-23"), () => {});
+    await check(mode, run, ["b|n|w|l", "customerId|targetId"]);
+    await check(mode, run, ["e", "id"]);
+  }
+  assert.deepEqual(
+    db
+      .prepare('SELECT "id" FROM "customer"')
+      .all()
+      .map((row) => row["id"]),
+    [id],
+  );
 });
 
 test("お客さんを 1 人引くときは、施設のほかのお客さんを読まない", async () => {

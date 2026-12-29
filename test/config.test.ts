@@ -54,6 +54,7 @@ test("必須の項目だけなら、送信方法・スマホの通知・LINE・G
     supportUrl: undefined,
     mail: { transport: "off" },
     push: "off",
+    autoErase: "off",
     turnstileSiteKey: undefined,
     providers: { line: false, google: false },
     reviewLogin: false,
@@ -111,6 +112,29 @@ test("スマホの通知を外に送るのは、PUSH_TRANSPORT が expo のと�
   assert.equal(push("console", LOCAL), "console");
   for (const BASE_URL of [PROD, "http://192.168.1.10:8787"]) assert.equal(push("console", BASE_URL), "off", BASE_URL);
   for (const unknown of ["", "fcm"]) assert.equal(push(unknown, PROD), "off", unknown);
+});
+
+test("お客さんの情報を自動で消すのは、AUTO_ERASE が on のときだけ。count は数えるだけ。空・大文字・空白・打ち間違いなど、ほかの値では、何もしない", () => {
+  const autoErase = (AUTO_ERASE: unknown) => load({ AUTO_ERASE }).config.autoErase;
+  assert.deepEqual([autoErase("on"), autoErase("count")], ["on", "count"]);
+  for (const other of [
+    "",
+    undefined,
+    null,
+    1,
+    true,
+    "off",
+    "ON",
+    "On",
+    " on",
+    "on ",
+    "true",
+    "yes",
+    "1",
+    "COUNT",
+    "erase",
+  ])
+    assert.equal(autoErase(other), "off", String(other));
 });
 
 test("Expo のアクセストークンは、秘密の側にだけ置く。写し間違いで前後に付いた空白と改行は除き、要求に付けられない値なら、設定なしにする", () => {

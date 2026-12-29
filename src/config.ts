@@ -48,6 +48,8 @@ export type AppConfig = {
   mail: MailSettings;
   /** スマホの通知の送り方。expo は Expo に頼み、console は送らずにログに出すだけ（MailSettings の console と同じときだけ） */
   push: "off" | "expo" | "console";
+  /** 期限を過ぎた、会員でないお客さんの情報の自動の削除（docs/data-retention.md）。count は、消さずに、人数をログに出すだけ */
+  autoErase: "off" | "count" | "on";
   /** Turnstile のサイトキー（秘密鍵もあるときだけ。無ければ Turnstile を使わない） */
   turnstileSiteKey: string | undefined;
   /** 設定済みのログイン方法 */
@@ -119,6 +121,8 @@ const envSchema = z.object({
   SMTP_PASSWORD: text,
   // 空や未知の値なら、スマホの通知を使わない
   PUSH_TRANSPORT: z.enum(["expo", "console", "off"]).catch("off"),
+  // 消すと戻せないので、on と count のほかの値（空・大文字・打ち間違い）では、何もしない
+  AUTO_ERASE: z.enum(["count", "on", "off"]).catch("off"),
   // 写すときに前後に付いた空白と改行は除く。途中に空白や改行があるか、英数字と記号のほかの文字があれば、写し間違いなので、設定なしに
   // する（改行や全角の文字は、ヘッダーに付けると、送る前に例外になる。その文には、値が入りうる）
   EXPO_ACCESS_TOKEN: z
@@ -226,6 +230,7 @@ export function loadBindings({ DB, ICONS, IMAGES, METRICS, ...vars }: Env, req?:
       supportUrl: supportUrl(e.SUPPORT_URL),
       mail: mailSettings(e),
       push: e.PUSH_TRANSPORT === "console" && !isLocalBaseUrl(e.BASE_URL) ? "off" : e.PUSH_TRANSPORT,
+      autoErase: e.AUTO_ERASE,
       turnstileSiteKey: turnstile ? e.TURNSTILE_SITE_KEY : undefined,
       providers: { line: Boolean(line), google: Boolean(google) },
       reviewLogin: Boolean(review),

@@ -3,7 +3,7 @@ import { html } from "hono/html";
 import { CODE_LENGTH } from "../../http/fields.ts";
 import type { Html } from "../../http/views/layout.ts";
 import { BY_YOURSELF } from "../../http/views/line-permission.ts";
-import { keptAfterLeaving } from "../../http/views/pages.ts";
+import { keptAfterLeaving, type KeptFor } from "../../http/views/pages.ts";
 
 type RecoveryView = {
   /** 使えるログイン方法（設定済みのもの） */
@@ -43,10 +43,8 @@ ${
 </section>`;
 }
 
-type DeletionView = {
+type DeletionView = KeptFor & {
   appName: string;
-  /** 操作の記録を残す日数 */
-  auditDays: number;
   /** お問い合わせ先。無ければ、お問い合わせの案内を出さない */
   supportUrl: string | undefined;
 };
@@ -79,12 +77,12 @@ export const deletionBody = (v: DeletionView): Html => html`
 </ul>
 </section>
 <section>
-${keptAfterLeaving(v.auditDays)}
+${keptAfterLeaving(v)}
 ${askToDelete("会員のものと分からないお名前と連絡先を消してほしい方", v.supportUrl)}
 </section>
 <section>
 <h2>会員登録をせずに予約した方</h2>
-<p>退会の手続きはありません。予約した施設に、お名前・電話番号・メールアドレスと、予約とイベントの申し込みの記録が、期限を決めずに残ります。施設のスタッフがお客さんについて書いたメモも同じです。操作の記録と、一時的な記録・データの控えを残す期間は、会員と同じです。</p>
+<p>退会の手続きはありません。予約した施設にあるお名前・電話番号・メールアドレスは、最後の利用から ${v.customerMonths} か月で消えます。施設のスタッフがお客さんについて書いたメモも同じです。予約とイベントの申し込みの記録は、だれのものか分からない形で残ります。操作の記録と、一時的な記録・データの控えを残す期間は、会員と同じです。</p>
 ${askToDelete("会員登録をせずに予約したときのお名前と連絡先を消してほしい方", v.supportUrl)}
 </section>
 <section>

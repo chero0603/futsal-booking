@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { z } from "zod";
 import { decision as test } from "./decision.ts";
 import { createLogger } from "../src/infra/log.ts";
 import { iconStore } from "../src/infra/icons.ts";
@@ -31,6 +32,40 @@ test("並行処理と子の分離、許可項目。同じイベントは 1 回�
   assert.notEqual(ids[0], ids[1]);
   assert.equal(ids[0], ids[2]);
   assert.match(lines[2] ?? "", /background/);
+});
+
+test("人数の付くイベント（情報を消したお客さん）は、INFO で、人数だけを出す。ほかは ERROR で、人数は出さない", () => {
+  const lines: [string, boolean][] = [];
+  const log = createLogger("cron", (line, isInfo) => lines.push([line, isInfo]));
+  const erased = { event: "customer.erased", people: 12, ids: ["秘密"], name: "秘密" } satisfies {
+    event: "customer.erased";
+    people: number;
+    ids: string[];
+    name: string;
+  };
+  log.emit(erased);
+  log.emit({ event: "customer.erase_counted", people: 3 });
+  log.emit({ event: "customer.erase_failed" });
+  const shown = lines.map(([line, isInfo]) => {
+    const { timestamp, operation_id: operationId, ...rest } = z.record(z.string(), z.unknown()).parse(JSON.parse(line));
+    assert.ok(timestamp && operationId);
+    return [rest, isInfo];
+  });
+  const base = { service: "futsal-booking", phase: "cron" };
+  assert.deepEqual(shown, [
+    [{ ...base, severity: "INFO", event: "customer.erased", people: 12 }, true],
+    [{ ...base, severity: "INFO", event: "customer.erase_counted", people: 3 }, true],
+    [{ ...base, severity: "ERROR", event: "customer.erase_failed" }, false],
+  ]);
+});
+
+test("失敗は console.error に、知らせは console.log に出す", ({ mock }) => {
+  const [error, info] = [mock.method(console, "error", () => {}), mock.method(console, "log", () => {})];
+  const log = createLogger("cron");
+  log.emit({ event: "customer.erased", people: 1 });
+  assert.deepEqual([error.mock.callCount(), info.mock.callCount()], [0, 1]);
+  log.emit({ event: "cleanup.failed" });
+  assert.deepEqual([error.mock.callCount(), info.mock.callCount()], [1, 1]);
 });
 
 test("出力障害でも継続する", () => {

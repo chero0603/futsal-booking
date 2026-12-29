@@ -39,10 +39,10 @@ test("今月で期限が切れるのは、今日から、月の終わりの日�
   assert.deepEqual(expiringDays("2027-02-28"), { from: "2027-02-28", to: "2027-02-28" });
 });
 
-test("お客さんは、メンバー・今月で期限が切れる・60 日来ていない・注意あり で絞り込める。ほかの名前は、絞り込みではない", () => {
+test("お客さんは、メンバー・今月で期限が切れる・60 日来ていない・注意あり・30 日以内に消える で絞り込める。ほかの名前は、絞り込みではない", () => {
   assert.deepEqual(
     Object.values(CUSTOMER_FILTERS).map(({ label }) => label),
-    ["メンバー", "今月で期限が切れる", "60 日来ていない", "注意あり"],
+    ["メンバー", "今月で期限が切れる", "60 日来ていない", "注意あり", "30 日以内に消える"],
   );
   for (const filter of Object.keys(CUSTOMER_FILTERS)) assert.equal(isCustomerFilter(filter), true, filter);
   for (const other of ["", "all", "Member", "toString"]) assert.equal(isCustomerFilter(other), false, other);
@@ -52,6 +52,9 @@ test("絞り込みの日は、メンバーは今日から。60 日来ていな�
   assert.deepEqual(narrowedBy("member", "2026-12-23"), { by: "member", from: "2026-12-23" });
   assert.deepEqual(narrowedBy("expiring", "2026-12-23"), { by: "expiring", from: "2026-12-23", to: "2026-12-31" });
   assert.deepEqual(narrowedBy("caution", "2026-12-23"), { by: "caution" });
+  // 30 日後（1/22）の 6 か月前の日の、日本時間の 0 時
+  const line = { until: new Date("2026-07-21T15:00:00.000Z"), day: "2026-07-22" };
+  assert.deepEqual(narrowedBy("erasing", "2026-12-23"), { by: "erasing", line });
   // 60 日前は 10/24。その次の日の 0 時（世界時では、前の日の 15 時）からの来店があれば、入らない
   const since = (today: string) => narrowedBy("lapsed", today);
   assert.deepEqual(since("2026-12-23"), { by: "lapsed", since: new Date("2026-10-24T15:00:00.000Z") });

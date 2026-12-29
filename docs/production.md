@@ -84,6 +84,7 @@ npx wrangler d1 create futsal-booking
 | `SMTP_HOST` | SMTP サーバーのホスト名（`smtp` のときだけ使う）。サーバーの証明書に載っている名前にする（下の「4. 外部サービスの設定」） |
 | `SMTP_PORT` | `465`（最初から TLS）か `587`（STARTTLS）。ほかのポートでは送らない（25 番は Cloudflare が止めている。暗号化しないで送るのは、送り先がこの PC（`localhost`・`127.0.0.1`）のときだけ） |
 | `TURNSTILE_SITE_KEY` | Turnstile を使う場合のサイトキー。空なら使わない |
+| `AUTO_ERASE` | 会員でないお客さんの情報を、6 か月で自動で消すか。`count`（はじめの値）は人数を数えるだけ、`on` は消す、空は何もしない。ほかの値は空と同じ（下の「お客さんの情報の自動の削除」） |
 | `SUPPORT_URL` | お問い合わせ先（`https:` のページか `mailto:` のアドレス）。マイページ・ログイン画面・案内のページなどに出す。空や、ほかの形（`http:`・`javascript:` など）なら出さない |
 | `TERMS_URL`、`PRIVACY_URL` | 利用規約・プライバシーポリシーの URL。マイページと、ログイン画面の「ログインすると…に同意したものとみなします」に出す。空なら出さない |
 
@@ -244,3 +245,64 @@ npx wrangler whoami
 2. 上の 1 と同じに、新しいトークンを作ります
 3. `npx wrangler login` して、`npx wrangler secret put EXPO_ACCESS_TOKEN` で入れ直します。[登録するとすぐに本番で使われる](https://developers.cloudflare.com/workers/configuration/secrets/)ので、デプロイは要りません
 4. 上の 4 と同じに、通知が届くことを見て、「7. ログアウトする」を行います
+
+## お客さんの情報の自動の削除
+
+毎日 3:23（日本時間）に、6 か月使っていない、会員でないお客さんの情報を消します（決まりは `docs/data-retention.md`「会員でないお客さん」）。消した情報は、元に戻せません。
+
+| `AUTO_ERASE` | 動き |
+| --- | --- |
+| 空 | 何もしない |
+| `count` | 消える人を数え、診断ログの `customer.erase_counted` に人数を出す。だれも消さない |
+| `on` | 1 晩に 200 人まで消し、`customer.erased` に人数を出す |
+
+どれも、ログには人数だけが出て、だれもいない日は何も出ません。失敗すると `customer.erase_failed` が出て、次の日にやり直します。
+
+### 消す設定にする
+
+1. `count` のまま、ログの人数を見ます。はじめに消える人が出るのは、早くて公開の 6 か月後です。思ったより多ければ、`on` にせずに調べます
+2. 施設に、いつから消えるかと、残したい人はお客さんの一覧の「30 日以内に消える」から書き出せることを知らせます
+3. `npx wrangler login` して、`npx wrangler d1 time-travel info futsal-booking` で、いまの状態に戻すための印（bookmark）を控えます。戻せるのは、無料のプランで 7 日、有料のプランで 30 日の間です
+4. AI エージェントに `AUTO_ERASE` を `on` にする PR を頼み、マージしてからデプロイします
+5. 次の朝、ログの人数を見ます。おかしければ、次の 3:23 までに、空にしてデプロイします。消えるのは 1 晩に 200 人までです
+
+### データベースを控えから戻す
+
+D1 を前の状態に戻すと（[Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/)）、その後に消した人の情報も戻ります。次の順で、もう一度消します。4 が終わるまでは、戻った人にもお知らせのメールが届くことがあるので、続けて行います。
+
+1. **自動の削除を止める**: `AUTO_ERASE` を空にして、デプロイします
+2. **いまいる人の番号を控える**: 名前と連絡先は入りません。`kept.sql` ができます
+
+```bash
+npx wrangler d1 execute futsal-booking --remote --command "CREATE TABLE kept AS SELECT 'user' AS type, id FROM user UNION ALL SELECT 'customer', id FROM customer UNION ALL SELECT 'merged', replace(detail, '消えたほうの ID ', '') FROM auditLog WHERE action = 'customer.merge' AND detail IS NOT NULL"
+npx wrangler d1 export futsal-booking --remote --table=kept --output=kept.sql
+```
+
+3. **戻す**: 時刻は、戻したい時点です。出力に出る、戻す前の印（bookmark）を控えます。まちがえたら、その印に戻せます
+
+```bash
+npx wrangler d1 time-travel restore futsal-booking --timestamp=2027-01-01T03:00:00+09:00
+```
+
+4. **控えに無い人を消す**: 控えを入れて、消す人の一覧を見ます
+
+```bash
+npx wrangler d1 execute futsal-booking --remote --file=kept.sql
+npx wrangler d1 execute futsal-booking --remote --command "SELECT tenantId, id, id IN (SELECT id FROM kept WHERE type = 'merged') AS merged, (SELECT count(*) FROM booking b WHERE b.customerId = c.id AND b.status = 'booked' AND b.startAt > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) + (SELECT count(*) FROM eventEntry n JOIN event e ON e.id = n.eventId WHERE n.customerId = c.id AND n.status = 'booked' AND e.startAt > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) AS coming FROM customer c WHERE name <> '' AND id NOT IN (SELECT id FROM kept WHERE type = 'customer')"
+```
+
+   - `merged` が 1 の人は、スタッフが 1 人にまとめて消えた人です。消さずに、施設に、もう一度まとめてもらいます。会員がアドレスを変えて 1 人にまとまった人は、記録からは分けられず、0 になります
+   - `coming` が 1 以上の人は、退会のときに、これからの予約を取り消しています。施設に、台帳で取り消してもらってから進みます（取り消さずに消すと、だれのものか分からない予約が残る）
+   - まちがって消した人を戻すために戻したのなら、その人の番号を、`kept` に足してから進みます（足さないと、もう一度消える）
+
+```bash
+npx wrangler d1 execute futsal-booking --remote --command "DELETE FROM customer WHERE name <> '' AND id NOT IN (SELECT id FROM kept)"
+npx wrangler d1 execute futsal-booking --remote --command "DELETE FROM user WHERE id NOT IN (SELECT id FROM kept)"
+```
+
+5. **片付ける**: 控えた番号の一覧を、D1 とこの PC から消します。`AUTO_ERASE` を `count` にしてデプロイし、次の朝の人数を見てから、元の値に戻します。終わったら、「7. ログアウトする」を行います
+
+```bash
+npx wrangler d1 execute futsal-booking --remote --command "DROP TABLE kept"
+rm kept.sql
+```

@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { MAX_AHEAD } from "../../domain/booking.ts";
 import { type CancelFee, feeText, sortFees } from "../../domain/cancel-fee.ts";
+import { GUEST_NOTE } from "../../domain/retention.ts";
 import { resumeTime } from "../../domain/ua.ts";
 import type { C } from "../../http/context.ts";
 import { type Facility, guestOf, memberOf, reviewOnlyPage, type Visitor, visitorOf } from "../../http/facility.ts";
@@ -63,6 +64,7 @@ export const contactOf = (
   { values, errors = [], notice = null }: Filled,
 ) => ({
   guest: guestOf(who, path),
+  erased: GUEST_NOTE,
   hasEmail: who.email !== null,
   mark: who.mark,
   switched: who.switched,
