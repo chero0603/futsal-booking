@@ -21,6 +21,7 @@ import {
   startAt,
   type Tab,
   TARO,
+  wrongCode,
 } from "./flows.ts";
 import { FRIDAY, h, opened, TOP } from "./ledger.ts";
 import { BOOK, umi } from "./reserve.ts";
@@ -137,8 +138,7 @@ test("会員登録の途中で入れたアドレスが会員のものかどう�
     const mark = await markOf(tab, ["/signup"]);
     assert.equal((await tab.post("/signup", { username: "あき", email })).location, "/signup/verify", email);
     assert.equal(await markOf(tab, ["/signup", "/signup/verify"]), mark, email);
-    const isSent = app.mails().some(({ subject }) => subject.includes("000000"));
-    await tab.post("/signup/verify", { otp: isSent ? "111111" : "000000" });
+    await tab.post("/signup/verify", { otp: wrongCode(app) });
     assert.equal(await markOf(tab, ["/signup", "/signup/verify"]), mark, `${email}: 違うコードを入れた後`);
     app.db.exec('DELETE FROM "throttle"');
   }

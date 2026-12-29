@@ -11,6 +11,7 @@ import {
   addAccount,
   addMember,
   CODE_REFUSED,
+  hideCode,
   hideMarks,
   IPHONE,
   lastCode,
@@ -279,7 +280,7 @@ test("ほかの会員のメールアドレスを入力したとき: 画面は同
     const page = screen(await tab.get("/signup/verify"));
     assert.deepEqual([page.status, page.title, page.wait], [200, "確認コードの入力", 30]);
     const shown = async (otp: string) => screen(await tab.post("/signup/verify", { otp })).errors["otp"];
-    for (let i = 0; i < 4; i++) assert.equal(await shown("000000"), CODE_REFUSED);
+    for (let i = 0; i < 4; i++) assert.equal(await shown(wrongCode(app)), CODE_REFUSED);
     tick(MINUTE);
     assert.deepEqual(screen(await tab.post("/signup/resend")).notices, ["info: コードを再送しました。"]);
     assert.equal(app.mails().length, 2);
@@ -299,7 +300,7 @@ test("ほかの会員のメールアドレスを入力したとき: コードを
     const code = lastCode(app);
     tick(MINUTE);
     const steps = [await tab.post("/signup", { ...FORM, email }), await tab.get("/signup/verify")];
-    for (let i = 0; i < 4; i++) steps.push(await tab.post("/signup/verify", { otp: "000000" }));
+    for (let i = 0; i < 4; i++) steps.push(await tab.post("/signup/verify", { otp: wrongCode(app) }));
     tick(3 * MINUTE);
     steps.push(await tab.post("/signup/resend"));
     // 開くたびに変わる印と、伏せたアドレスと、再送できるまでの秒数は、見比べない（持ち主が先に送ってもらっているので、秒数は長くなる）
@@ -307,7 +308,7 @@ test("ほかの会員のメールアドレスを入力したとき: コードを
       steps.map(({ status, location, text }) => [
         status,
         location,
-        hideMarks(text)
+        hideCode(hideMarks(text))
           .replace(/<p>[^<]*(?=@example\.jp に6桁)/, "<p>＊")
           .replace(/data-wait="\d+"/, ""),
       ]),

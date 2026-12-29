@@ -1,5 +1,6 @@
 // 画面の流れのテスト（src/features/）の補助。会員を置く・ログインする・LINE と Google の応答を差し替える・画面の中身を読み取る
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import type { TestContext } from "node:test";
 import { type App, startApp } from "./app.ts";
 import { rowsOf } from "./d1.ts";
@@ -90,7 +91,39 @@ export const NOT_SENT =
 /** アドレスを入れただけの人が見る画面（ログインと会員登録）の、コードが通らなかったときの文。理由を分けない */
 export const CODE_REFUSED =
   "コードが違うか、使えなくなっています。入れ直しても進めないときは、コードを再送してください。使えるのは5分以内で、3回間違えると使えなくなります。";
-export const wrongCode = (app: App) => (lastCode(app) === "000000" ? "111111" : "000000");
+/** コードを置く表（src/infra/db/codes.ts の TABLES） */
+const CODE_TABLES = ["verification", "staffVerification", "adminVerification"];
+/**
+ * 違うコード。いま表にあるどのコードとも重ならない。届いたメールだけを見て決めると、作っても届けないコード（会員のアドレスでの登録・使えない
+ * アドレスでのログイン）と、100 万分の 1 で重なる（#268）
+ */
+export function wrongCode(app: App) {
+  const placed = CODE_TABLES.flatMap((table) =>
+    rows(app, table, "value").map(([value]) => String(value).split(":")[0]),
+  );
+  const isPlaced = (otp: string) => placed.includes(createHash("sha256").update(otp).digest("base64url"));
+  return ["000000", "111111", "222222", "333333", "444444"].find((otp) => !isPlaced(otp)) ?? assert.fail("選べない");
+}
+let repeats = 0;
+/**
+ * from 通めより後に届いたコードと、entered（前に届いたコードか、入れた違うコード）に、同じものがあるか。100 万分の 1 で起き、どのコードで通った
+ * のかを見分けられないので、その回をはじめからやり直す。いつも同じコードなら、やり直し続けずに落とす
+ */
+export function hasSameCode(app: App, from: number, ...entered: string[]) {
+  const arrived = app
+    .mails()
+    .slice(from)
+    .flatMap(({ subject }) => /コード (\d+)/.exec(subject)?.[1] ?? []);
+  const isSame = new Set([...entered, ...arrived]).size < entered.length + arrived.length;
+  if (isSame) assert.ok(++repeats < 1000, "同じコードばかりが届く");
+  return isSame;
+}
+/**
+ * 画面（html）の、確認コードの欄に入れたコードを伏せる。違うコードは、置いてあるコードによって変わるので、2 つの画面を見比べるときに使う。
+ * ほかの所は伏せない（片方の画面だけに 6 桁が出れば、会員かどうかが分かる）
+ */
+export const hideCode = (html: string) =>
+  html.replaceAll(/(?<=<input id="otp" [^>]* value=")\d+(?=")/g, "入れたコード");
 
 /** メールのコードでログインする（会員がいなければ、新規登録の画面へ進む）。戻り先があれば、next に「?next=…」を渡す */
 export async function signIn(app: App, tab: Tab, email = TARO, next = "") {
