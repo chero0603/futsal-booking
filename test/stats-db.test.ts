@@ -1018,6 +1018,17 @@ function weekly(t: TestContext) {
 }
 /** 本文の、4 つの数字の行（値と、その下の文） */
 const linesOf = (text = "") => [...text.matchAll(/^・(.*)\n　(.*)$/gm)].map(([, value, note]) => [value, note]);
+/** A コートを、毎日 10〜23 時に借りられるようにする */
+const lend = ({ seed }: ReturnType<typeof weeklyDb>) =>
+  seed.insert("courtRate", {
+    id: "r1",
+    tenantId: "t1",
+    courtId: "A",
+    days: "[1,2,3,4,5,6,7,8]",
+    start: h(10),
+    end: h(23),
+    prices: JSON.stringify({ general: { visitor: 8000, member: 7000 } }),
+  });
 const EMPTY = [
   ["稼働率：まだ出せません", "営業時間の記録が、まだありません。毎朝、前の日の分が入ります。"],
   ["イベントの埋まり具合：まだ出せません", "この期間に、イベントがありません。"],
@@ -1030,16 +1041,7 @@ test("月曜の 7 時からの処理で、先週の 4 つの数字・前の期�
   await o.receive("owner");
   record(o.seed, BEFORE, "2026-12-20");
   sample(o.seed);
-  // 毎日 10〜23 時に借りられる
-  o.seed.insert("courtRate", {
-    id: "r1",
-    tenantId: "t1",
-    courtId: "A",
-    days: "[1,2,3,4,5,6,7,8]",
-    start: h(10),
-    end: h(23),
-    prices: JSON.stringify({ general: { visitor: 8000, member: 7000 } }),
-  });
+  lend(o);
   const queries: string[] = [];
   o.hook.before = (sql) => void queries.push(sql);
   for (const now of [o.at(6, 59), o.at(12, 0, "2026-12-20"), o.at(7, 0, "2026-12-22"), o.at(0, 0, "2026-12-22")])
@@ -1065,9 +1067,26 @@ test("月曜の 7 時からの処理で、先週の 4 つの数字・前の期�
   ]);
   assert.match(
     text,
-    /\nいちばん見てほしいこと\n木曜の 12〜14 時が、いちばん空いています（稼働率 0%）。\n.*「この時間でイベントを作る」を押してください。\n/,
+    /\nいちばん見てほしいこと\nこれからの 7 日に使える時間では、木曜の 12〜14 時が、いちばん空いています（稼働率 0%）。\n.*「この時間でイベントを作る」を押してください。\n/,
   );
   assert.doesNotMatch(text, new RegExp(`たろう|じろう|さぶろう|しろう|ごろう|${PICKUP}|売上|円`));
+});
+
+test("週のまとめも、次のその曜日の日にふさがっている時間は勧めず、次に空いている時間を書く", async (t) => {
+  const o = weekly(t);
+  await o.receive("owner");
+  record(o.seed, BEFORE, "2026-12-20");
+  sample(o.seed);
+  lend(o);
+  // ほかの施設のふさがりは、見ない
+  o.seed.close(["Z"], "2026-12-25", [h(0), h(24)]);
+  o.seed.close(["A"], "2026-12-24", [h(13), h(15)]);
+  await o.cron(7);
+  await o.cron(7, 1);
+  assert.match(
+    o.sent[0]?.text ?? "",
+    /\n(これからの 7 日に使える時間では、金曜の 12〜14 時が、いちばん空いています（稼働率 0%）。)\n/,
+  );
 });
 
 test("営業時間の控えが無いか、足りない週と、受付を付けていない週は、0 でなく「まだ出せません」と、わけを書いて届く", async (t) => {

@@ -7,6 +7,7 @@ import { eraseLine } from "../src/domain/retention.ts";
 import { eraseCustomers } from "../src/infra/db/retention.ts";
 import { cleanup } from "../src/infra/db/cleanup.ts";
 import { recordCourtDays } from "../src/infra/db/court-days.ts";
+import { mailOutboxStore } from "../src/infra/db/mail-outbox.ts";
 import { mergedBy, type Twin } from "../src/domain/customer-merge.ts";
 import { booking, event, facilityDb, h, log, noMail, span, STAFF } from "./booking.ts";
 import { weeklyDb } from "./stats.ts";
@@ -451,6 +452,51 @@ test("毎晩の、営業時間の控えは、コートと日が増えても、�
   for (const step of rates) assert.match(step, /^SEARCH r USING INDEX courtRate_court \(courtId=\?\)/);
 });
 
+test("次に送る 1 通は、送る順の索引の先頭から選び、たまっているメールを読んで並べ替えない。お知らせを取るときも、取らないときも", async () => {
+  const { planOf, binding } = await opened();
+  const now = new Date();
+  for (const reminders of [true, false])
+    assert.deepEqual(await planOf(() => mailOutboxStore(binding).claimNext(now, now, reminders)), [
+      "SEARCH mailOutbox USING INDEX sqlite_autoindex_mailOutbox_1 (id=?)",
+      "SCALAR SUBQUERY 1",
+      "SEARCH mailOutbox USING INDEX mailOutbox_next (state=? AND <expr><?)",
+    ]);
+});
+
+test("予約と申し込みの取り消し・アドレスの変更・退会・所属の解除で、送信待ちのお知らせをやめるトリガーは、お知らせの索引で引き、送信待ちの全部を読まない", async () => {
+  const { db } = await opened();
+  const triggers = db
+    .prepare(`SELECT "name", "sql" FROM "sqlite_master" WHERE "type" = 'trigger' ORDER BY "name"`)
+    .all();
+  const recalls = triggers.flatMap(({ name, sql }) =>
+    [...String(sql).matchAll(/update "mailOutbox" [^;]*/gi)].map(([each]) => ({ name: String(name), each })),
+  );
+  assert.deepEqual(
+    recalls.map(({ name }) => name),
+    [
+      "booking_recall_reminder",
+      "customer_erase",
+      "customer_recall_reminder",
+      "eventEntry_recall_reminder",
+      "event_recall_reminder",
+      "staffUser_recall_weekly",
+      "tenant_recall_weekly",
+      "weeklyMail_recall",
+    ],
+  );
+  for (const { name, each } of recalls) {
+    // トリガーの中の文は、計画に出ない。変わった行の値（old と new）を、渡す値に替えて、同じ文の計画を見る
+    const sql = each.replaceAll(/\b(?:old|new)\."\w+"/g, "?");
+    const [step, ...rest] = db
+      .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+      .all()
+      .map((row) => String(row["detail"]))
+      .filter((detail) => /mailOutbox/.test(detail));
+    assert.match(step ?? "", /^SEARCH mailOutbox USING (COVERING )?INDEX mailOutbox_remind \(remindId=\?\)$/, name);
+    assert.deepEqual(rest, [], name);
+  }
+});
+
 test("週のまとめを受け取る人を選ぶときと、送信待ちに入れるときは、受け取る人と、その施設の所属だけを引く。人が増えても、流す文は増えない", async (t) => {
   t.mock.timers.enable({ apis: ["Date"] });
   const statements = async (count: number) => {
@@ -476,8 +522,8 @@ test("週のまとめを受け取る人を選ぶときと、送信待ちに入�
     assert.ok(plan.some((step) => /weeklyMail_doneOn \(doneOn<\?\)/.test(step)));
     return queries;
   };
-  // 開く 1・数える施設を決める 1・施設とコート 2・集計 4・入れる 2・やめる 1・受け取る 1
-  assert.deepEqual([await statements(1), await statements(20)], [12, 12]);
+  // 開く 1・数える施設を決める 1・施設とコート 2・集計 4・これからの 7 日のふさがり 1・入れる 2・やめる 1・受け取る 1
+  assert.deepEqual([await statements(1), await statements(20)], [13, 13]);
 });
 
 test("もういない人の番号を、操作の記録から消すときは、番号のある、会員とお客さんの記録だけを、そのための索引で読む", async () => {

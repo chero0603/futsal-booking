@@ -40,6 +40,7 @@ import {
   send,
   TOP,
 } from "./ledger.ts";
+import { put } from "./messages.ts";
 import { facts } from "./reserve.ts";
 
 const { events } = await import("../src/features/events/routes.ts");
@@ -1582,27 +1583,31 @@ test("まとめて中止する画面を見せた後に、申し込んだ人か�
   );
 });
 
-test("まとめて中止した後の、どの回の画面にも、電話で知らせる人が、全部の回の分、日付と一緒に、1 人 1 行で出る。1 回だけ先に中止した分と、外部スタッフには出ない", async (t) => {
+test("まとめて中止した後の、どの回の画面にも、電話で知らせる人が、全部の回の分、日付と一緒に、1 人 1 行で出て、押すと電話をかけられる。1 回だけ先に中止した分と、外部スタッフには出ない", async (t) => {
   const { app, tab, path } = await weeklyOpened(t, 4);
   addCustomer(app, "ichiro", null);
-  addCustomer(app, "jiro", null);
   addCustomer(app, "saburo");
   for (const at of [0, 1, 3]) enterAs(app, path(at), "ichiro", at + 1);
-  enterAs(app, path(2), "jiro");
+  // 名簿から取り込んだ人には、電話番号も無い人がいる
+  put(app, path(2), "jiro", { name: "jiro", phone: "", email: null });
   enterAs(app, path(2), "saburo");
   await press(tab, `${path(0)}/cancel`, "この回だけを中止する");
   t.mock.timers.tick(1000);
   await press(tab, `${path(1)}/cancel?scope=after`, "3 回を中止する");
+  const sectionOf = async (who: Tab, at: number) =>
+    /<section id="calls">(.*?)<\/section>/s.exec((await who.get(path(at))).text)?.[1];
   const calls = async (who: Tab, at: number) => {
-    const section = /<section id="calls">(.*?)<\/section>/s.exec((await who.get(path(at))).text)?.[1];
+    const section = await sectionOf(who, at);
     return section === undefined ? null : names(section, /<li>(.*?)<\/li>/gs).map(plain);
   };
   assert.deepEqual(await calls(tab, 0), ["ichiro 0900000ichiro 12月25日（金） 1人"]);
   for (const at of [1, 2, 3])
     assert.deepEqual(await calls(tab, at), [
       "ichiro 0900000ichiro 1月1日（金・祝） 2人、1月15日（金） 4人",
-      "jiro 0900000jiro 1月8日（金） 1人",
+      "jiro 電話番号なし 1月8日（金） 1人",
     ]);
+  const links = names((await sectionOf(tab, 1)) ?? "", /<a [^>]*href="([^"]*)"/g);
+  assert.deepEqual(links, ["tel:0900000ichiro"], "押すと電話をかけられる");
   addStaff(app, "s9", "helper@example.jp", "t1", "external");
   assert.equal(await calls(await staffTab(app, "helper@example.jp"), 1), null);
 });

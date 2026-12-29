@@ -135,7 +135,10 @@ await step("期間を札と日付で変えられる。日付の誤りは、欄�
 await step("いちばん空いている時間を押すと、その曜日と時間の入った、イベントを作る画面が開く", async () => {
   await page.getByRole("link", { name: "先週", exact: true }).click();
   await page.getByText(`${periodOf(monday, addDays(monday, 6))}の数字です。`).waitFor();
-  assert.equal(await textOf(page.locator(".advice p")), "金曜の 12〜14 時が、いちばん空いています（稼働率 0%）。");
+  assert.equal(
+    await textOf(page.locator(".advice p")),
+    "これからの 7 日に使える時間では、金曜の 12〜14 時が、いちばん空いています（稼働率 0%）。",
+  );
   await page.getByRole("link", { name: "この時間でイベントを作る", exact: true }).click();
   await heading(page, "イベントを作る");
   await page.getByText(`日付と時間に、${longDate(friday)} 12:00〜14:00 を入れてあります。`).waitFor();

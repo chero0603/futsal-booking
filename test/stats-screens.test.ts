@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { readTable } from "../src/domain/import.ts";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
+import { recordCourtDays } from "../src/infra/db/court-days.ts";
 import { EVENTS, filled, place } from "./events.ts";
 import type { App } from "./app.ts";
 import { MAILING, runCron } from "./cron.ts";
@@ -28,6 +29,9 @@ import { BEFORE, MONDAY, PICKUP, record, sample, seeder, type Use } from "./stat
 const STATS = `${TOP}/stats`;
 const TODAY = dateOf(NOW);
 const SUNDAY = "2026-12-20";
+/** 次の木曜 */
+const THURSDAY = "2026-12-24";
+type Seed = ReturnType<typeof seeder>;
 const LAST_WEEK = "12月14日（月）〜12月20日（日）の数字です。 前の期間は、12月7日（月）〜12月13日（日）です。";
 
 /** 控えと見本がそろった施設の、スタッフ */
@@ -186,7 +190,10 @@ test("いちばん空いている時間を押すと、その曜日と時間の�
   const { text, label, href } = advice(await get(tab));
   assert.deepEqual(
     [text, label],
-    ["木曜の 12〜14 時が、いちばん空いています（稼働率 0%）。", "この時間でイベントを作る"],
+    [
+      "これからの 7 日に使える時間では、木曜の 12〜14 時が、いちばん空いています（稼働率 0%）。",
+      "この時間でイベントを作る",
+    ],
   );
   const page = await tab.get(href);
   assert.deepEqual([page.status, screen(page).heading], [200, "イベントを作る"]);
@@ -194,6 +201,22 @@ test("いちばん空いている時間を押すと、その曜日と時間の�
   assert.match(plain(page.text), /日付と時間に、2026年12月24日（木） 12:00〜14:00 を入れてあります。/);
   assert.deepEqual(screen(page).errors, {});
 });
+
+for (const [why, block] of [
+  ["予約", (seed: Seed, on: string[], hours: [number, number]) => seed.book(seed.person("rin"), on, THURSDAY, hours)],
+  ["休業", (seed: Seed, on: string[], hours: [number, number]) => seed.close(on, THURSDAY, hours)],
+] as const)
+  test(`いちばん空いている時間が、次のその曜日は${why}でふさがっていれば、次に空いている時間を勧め、押した先でそのまま作れる`, async (t) => {
+    const { tab, seed } = await counted(t);
+    block(seed, ["A", "B"], [h(12), h(14)]);
+    const { text, href } = advice(await get(tab));
+    assert.equal(text, "これからの 7 日に使える時間では、金曜の 12〜14 時が、いちばん空いています（稼働率 0%）。");
+    const page = await tab.get(href);
+    assert.deepEqual(place(page.text), [FRIDAY, String(h(12)), String(h(14))]);
+    const what = { ...filled(page.text), type: "pickup", name: PICKUP, "court-A": "1", capacity: "10" };
+    const made = await tab.post(`${EVENTS}/new`, { ...what, "price-general-visitor": "1500" });
+    assert.match(made.location ?? plain(made.text), /\?done=created/);
+  });
 
 test("埋まっていないイベントがあれば、イベントの一覧へ、終わった日が無ければ、1 つ前の期間へ進める", async (t) => {
   const { tab, seed } = await counted(t);
@@ -253,6 +276,29 @@ test("記録が足りない期間は、0 でなく「まだ出せません」と
   // 前の期間だけが足りない
   record(seed, MONDAY, MONDAY);
   assert.deepEqual(cards(await get(tab))[0], ["稼働率", "50%", "前の期間は、まだ出せません"]);
+});
+
+test("利用を停止していた日は、定休日と同じに数えない。営業時間と、残っていた予約の時間の、どちらも減る。停止していた日だけの期間は、まだ出せません", async (t) => {
+  const { app, tab } = await opened(t, "owner");
+  const { insert, book, person } = seeder(app.db);
+  // A コートだけを、毎日 10〜20 時に貸す
+  app.db.exec(`DELETE FROM "courtRate"`);
+  const prices = JSON.stringify({ general: { visitor: 1, member: 1 } });
+  const always = { tenantId: "t1", courtId: "A", days: "[1,2,3,4,5,6,7,8]" };
+  insert("courtRate", { id: "r1", ...always, start: h(10), end: h(20), prices });
+  // 夜の処理は、次の日の 3 時 23 分に、前の日の分を控える。火曜から土曜までの 5 日は、停止していた
+  const disabledAt = app.db.prepare(`UPDATE "tenant" SET "disabledAt" = ? WHERE "id" = 't1'`);
+  for (let i = 0; i < 7; i++) {
+    const night = timeOf(addDays(MONDAY, i + 1), h(3, 23));
+    disabledAt.run(i > 0 && i < 6 ? night.toISOString() : null);
+    await recordCourtDays(app.bindings.DB, night);
+  }
+  const taro = person("taro");
+  // 月曜は 1 日中、日曜は使っていない。停止していた水曜にも、前からの予約が残っていた
+  for (const date of [MONDAY, addDays(MONDAY, 2)]) book(taro, ["A"], date, [h(10), h(20)]);
+  assert.deepEqual(cards(await get(tab))[0]?.slice(0, 2), ["稼働率", "50%"]);
+  const paused = await get(tab, `?period=days&from=${addDays(MONDAY, 1)}&to=${addDays(MONDAY, 5)}`);
+  assert.deepEqual(cards(paused)[0], ["稼働率", NOT_YET, "この期間に、コートの営業時間がありません。"]);
 });
 
 test("ほかの施設の数字は開けない。お客さんの名前と連絡先は、画面に入らない", async (t) => {

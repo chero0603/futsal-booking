@@ -30,7 +30,6 @@ import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
 import { whenText } from "../../http/views/whole.ts";
 import { checkBody, sentBody, writeBody } from "./message-views.ts";
-import { phoneLink } from "./views.ts";
 
 export const eventMessage = new Hono<AppEnv>();
 const MESSAGE = "/staff/t/:id/events/:eventId/message";
@@ -85,7 +84,7 @@ const frame = (c: C, o: OpenedFacility) => ({ frame: tenantFrame(c, o) });
 const callsOf = (o: OpenedFacility, event: Event, { unmailed }: Pick<Now, "unmailed">) =>
   unmailed.map(({ name, phone, counts }) => ({
     name,
-    phone: phoneLink(phone),
+    phone,
     people: counts.map((each) => countsText(event, o.facility.kinds, each)).join("、"),
   }));
 
