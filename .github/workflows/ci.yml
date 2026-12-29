@@ -97,7 +97,7 @@ jobs:
       - run: node kit/run.mjs ciInstall
       - name: Measure decisions
         run: node kit/run.mjs decisions
-        # ふだんは 70〜90 秒（5,101 件）。遅い機械に当たっても、変異が増えても落ちないように、その 2 倍より長く取る
+        # ふだんは約 60 秒（6,419 件）。遅い機械に当たっても、変異が増えても落ちないように、その 2 倍より長く取る
         timeout-minutes: 4
   # e2e（kit.config.json の commands.e2e）を、4 台に分けて同時に流す。合否は下の e2e にまとめる
   e2e-shard:
