@@ -28,7 +28,7 @@ export async function askPushToken(): Promise<string | null> {
       },
       take: async () => {
         const { data } = await getExpoPushTokenAsync();
-        resending.taken();
+        void resending.taken();
         return data;
       },
     },

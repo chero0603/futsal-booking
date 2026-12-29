@@ -61,64 +61,100 @@ test("番号を断られるか、15 秒返事が来なければ、待つのを�
   assert.deepEqual(noticeOf(await asking), failed);
 });
 
-/** 番号の送り直しを切り替えられるスマホ。asked に、切り替えたことを順に残す。画面は、開いた順に 1, 2, … に求めたもの */
-function resending({ isWorking = true } = {}) {
+/**
+ * 番号の送り直しを切り替えられるスマホ。asked に、切り替えたことを順に残す。画面は、開いた順に 1, 2, … に求めたもの。at.set に入れると、
+ * 切り替えに時間がかかったり、できなかったりする
+ */
+function resending() {
   const asked: boolean[] = [];
-  const at = { isWorking };
-  const keep = keepResending(async (isOn) => {
+  const at = { set: async () => {} };
+  const keep = keepResending((isOn) => {
     asked.push(isOn);
-    if (!at.isWorking) throw new Error("切り替えられない");
+    return at.set();
   });
   return { ...keep, at, asked: () => asked.splice(0) };
 }
 
+const fails = async () => {
+  throw new Error("切り替えられない");
+};
+
 test("受け取っていない画面（やめた後・ログアウトや退会の後）が出たら、番号の送り直しを止め、また受け取っている画面が出たら、始める。同じ知らせが続いても、1 回だけ", async () => {
-  const { told, asked } = resending();
-  await told(true, 1);
-  assert.deepEqual(asked(), [], "受け取ったままなら、送っている途中のものを止めないように、何もしない");
-  await told(null, 2);
+  const { told, taken, asked } = resending();
+  await told(null, 1);
+  await taken();
   assert.deepEqual(asked(), [], "受け取っているか分からない画面（設定の無い画面と、前のサーバーの画面）");
+  await told(false, 2);
   await told(false, 3);
-  await told(false, 4);
-  await told(null, 5);
+  await told(null, 4);
   assert.deepEqual(asked(), [false]);
+  await told(true, 5);
   await told(true, 6);
-  await told(true, 7);
-  assert.deepEqual(asked(), [true]);
-  await told(false, 8);
+  assert.deepEqual(asked(), [true], "受け取ったままなら、送っている途中のものを止めないように、何もしない");
+  await told(false, 7);
   assert.deepEqual(asked(), [false]);
 });
 
-test("アプリを開いて、はじめに出た画面で、受け取っていないと分かったとき（ほかの端末からログアウトされたなど）も、止める", async () => {
-  const { told, asked } = resending();
+test("アプリを開いて、はじめに分かった設定に合わせる。前に使ったときのままで、止まっているか分からないため（止まったままなら、番号が変わると、届かなくなる）", async () => {
+  for (const isOn of [true, false]) {
+    const { told, asked } = resending();
+    await told(isOn, 1);
+    assert.deepEqual(asked(), [isOn]);
+  }
+});
+
+test("番号を取っても、受け取る設定になったと画面で分かるまでは、止めておく。番号を画面に渡せなかったときと、設定が済まなかったときも、送り直さない", async () => {
+  const { told, taken, asked } = resending();
   await told(false, 1);
   assert.deepEqual(asked(), [false]);
+  await told(null, 1);
+  // 番号を取ると、expo-notifications が、送り直しを始める
+  await taken();
+  assert.deepEqual(asked(), [false]);
+  await told(true, 2);
+  assert.deepEqual(asked(), [true]);
+  // 受け取っている間に取り直したとき（もう始まっている）
+  await taken();
+  assert.deepEqual(asked(), []);
 });
 
-test("前に求めた画面の知らせが、後から届いても、いまの設定を変えない。番号を取った後は、取る前に求めた画面で止めない", async (t) => {
+test("前に求めた画面の知らせが、後から届いても、いまの設定を変えない", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 100 });
-  const { told, taken, asked } = resending();
+  const { told, asked } = resending();
   await told(false, 20);
   await told(true, 10);
   assert.deepEqual(asked(), [false]);
-  // 番号を取ると、expo-notifications が、送り直しを始める
-  taken();
-  await told(false, 99);
-  assert.deepEqual(asked(), []);
   await told(true, 101);
-  assert.deepEqual(asked(), [], "もう始まっている");
-  await told(false, 102);
-  assert.deepEqual(asked(), [false]);
-  // スマホの時計が戻ると、どちらが先か比べられないので、後から届いた方にする
-  await told(true, 50);
   assert.deepEqual(asked(), [true]);
+  // スマホの時計が戻ると、どちらが先か比べられないので、後から届いた方にする
+  await told(false, 50);
+  assert.deepEqual(asked(), [false]);
 });
 
-test("止められなかったら、次に出た画面で、もう一度止める", async () => {
-  const { told, asked, at } = resending({ isWorking: false });
+test("止められなかったら、次に出た画面で、もう一度止める。止めている間に、ほかのタブの知らせが届いても同じ", async () => {
+  const { told, asked, at } = resending();
+  at.set = fails;
   await told(false, 1);
-  at.isWorking = true;
-  await told(false, 2);
-  await told(false, 3);
-  assert.deepEqual(asked(), [false, false]);
+  await Promise.all([told(false, 2), told(false, 3)]);
+  assert.deepEqual(asked(), [false, false, false]);
+  at.set = async () => {};
+  await told(null, 4);
+  await told(false, 5);
+  assert.deepEqual(asked(), [false], "設定の分からない画面でも、前に分かった設定に合わせる");
+});
+
+test("切り替えている途中で、設定が変わったら、終わるのを待ってから、新しい設定に合わせる", async () => {
+  const { told, taken, asked, at } = resending();
+  let end = () => {};
+  at.set = () => new Promise<void>((resolve) => (end = resolve));
+  const stopping = told(false, 1);
+  await new Promise(setImmediate);
+  const starting = told(true, 2);
+  const taking = taken();
+  await new Promise(setImmediate);
+  assert.deepEqual(asked(), [false], "重ねて切り替えない");
+  at.set = async () => {};
+  end();
+  await Promise.all([stopping, starting, taking]);
+  assert.deepEqual(asked(), [true]);
 });

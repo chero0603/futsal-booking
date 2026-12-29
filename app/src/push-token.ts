@@ -45,24 +45,38 @@ export async function takeToken(
  * 受け取る設定か。分からなければ null。startedAt は、その画面を求めた時刻）、taken は、番号を取ったとき（送り直しが始まる）
  */
 export function keepResending(set: (isOn: boolean) => Promise<void>) {
-  /** はじめは分からない。前にアプリを使ったときのままになっている */
-  let now: { isOn: boolean | null; at: number } = { isOn: null, at: 0 };
-  return {
-    taken: () => {
-      now = { isOn: true, at: Date.now() };
-    },
-    told: async (isOn: boolean | null, startedAt: number) => {
-      // 前に求めた画面が、後から届いた。スマホの時計が戻ると、どちらが先か比べられないので、後から届いた方にする
-      if (isOn === null || (startedAt < now.at && now.at <= Date.now())) return;
-      const before = now.isOn;
-      const next = { isOn, at: startedAt };
-      now = next;
-      // 受け取ったままなら、切り替えない。切り替えると、送り直している途中のものが止まる
-      if (isOn === before || (isOn && before === null)) return;
-      await set(isOn).catch(() => {
+  /** 画面で分かった設定 */
+  let wanted: { isOn: boolean | null; at: number } = { isOn: null, at: 0 };
+  /** スマホの、いまの状態。アプリを開いたときは、前に使ったときのままで、分からない */
+  let actual: boolean | null = null;
+  let last = Promise.resolve();
+  /** 順に 1 つずつ合わせる。合っていれば、切り替えない（切り替えると、送り直している途中のものが止まる） */
+  const fit = () => {
+    last = last.then(async () => {
+      const { isOn } = wanted;
+      if (isOn === null || isOn === actual) return;
+      try {
+        await set(isOn);
+        actual = isOn;
+      } catch {
         // 次に出た画面で、やり直す
-        if (now === next) now = { isOn: before, at: startedAt };
+      }
+    });
+    return last;
+  };
+  return {
+    /** 受け取る設定になったと画面で分かるまでは、止めておく。番号を画面に渡せないことも、設定が済まないこともあるため */
+    taken: () => {
+      last = last.then(() => {
+        actual = true;
       });
+      return fit();
+    },
+    told: (isOn: boolean | null, startedAt: number) => {
+      // 前に求めた画面が、後から届いた。スマホの時計が戻ると、どちらが先か比べられないので、後から届いた方にする
+      const isOld = startedAt < wanted.at && wanted.at <= Date.now();
+      if (isOn !== null && !isOld) wanted = { isOn, at: startedAt };
+      return fit();
     },
   };
 }
