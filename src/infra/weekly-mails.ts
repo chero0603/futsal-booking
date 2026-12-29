@@ -1,7 +1,8 @@
 // 週のまとめのメール（docs/booking-staff.md「数字」）を、送信待ちに入れる。送るのは notification-outbox.ts
 import type { AppConfig } from "../config.ts";
 import { weeklyMail } from "../domain/mail.ts";
-import { spansOf, summaryOf, type WeeklyDay, weeklyDay } from "../domain/stats.ts";
+import { nextDays, spansOf, summaryOf, type WeeklyDay, weeklyDay } from "../domain/stats.ts";
+import { courtUseStore } from "./db/court-uses.ts";
 import { facilityStore } from "./db/facilities.ts";
 import { statsStore } from "./db/stats.ts";
 import { weeklyMailQueue } from "./db/weekly-mails.ts";
@@ -47,6 +48,8 @@ async function enqueueFor(db: D1Database, config: AppConfig, tenantId: string, d
     statsStore(db).read(tenantId, spans),
   ]);
   if (!facility) return;
-  const summary = summaryOf({ period: "last-week", spans, counted, facility, now });
+  const courtIds = facility.courts.map(({ id }) => id);
+  const uses = await courtUseStore(db).during(tenantId, courtIds, [nextDays(now)]);
+  const summary = summaryOf({ period: "last-week", spans, counted, facility, uses, now });
   await weeklyMailQueue(db).enqueue(tenantId, weeklyMail(config, facility.name, summary, now), day);
 }

@@ -199,7 +199,7 @@ export const tenantInviteMail = (config: AppConfig, to: string, tenantName: stri
     config,
     to,
     `施設の${TENANT_ROLES[role]}への招待`,
-    `${config.appName}で、「${tenantName}」の${TENANT_ROLES[role]}に招待されました。\n\n` +
+    `${config.appName}で、「${unlinked(tenantName)}」の${TENANT_ROLES[role]}に招待されました。\n\n` +
       `${TENANT_INVITE_DAYS}日以内に、招待した方から伝えられた施設の画面のアドレスを開き、このメールアドレスに届く認証コードでログインして「参加する」を押してください。\n` +
       `心当たりがない場合は、このメールを削除してください。`,
   );

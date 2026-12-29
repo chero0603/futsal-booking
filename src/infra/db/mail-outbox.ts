@@ -104,7 +104,7 @@ export const mailOutboxStore = (db: D1Database) => ({
           WHERE "id" = (
             SELECT "id" FROM "mailOutbox"
             WHERE "state" = 'ready' AND "nextAttemptAt" <= ?2 AND ("lockedUntil" IS NULL OR "lockedUntil" < ?2)
-              AND "expiresAt" > ?2 AND ("remindId" IS NULL OR ("unsure" = 0 AND ?3))
+              AND "expiresAt" > ?2 AND ("remindId" IS NOT NULL) <= ?3 AND ("remindId" IS NULL OR "unsure" = 0)
             ORDER BY "remindId" IS NOT NULL, "bulk", "attempts", "nextAttemptAt", "id" LIMIT 1
           )
           RETURNING "id", "to", "subject", "text", "push", "attempts", "expiresAt"`,

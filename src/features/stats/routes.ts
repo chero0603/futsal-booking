@@ -12,6 +12,7 @@ import {
   type Figures,
   gridOf,
   isPeriod,
+  nextDays,
   NOT_YET,
   OLDEST,
   type Period,
@@ -70,8 +71,13 @@ function leadOf({ now, before }: Spans, period: Period, today: string) {
 
 /** 期間の数字と、いちばん見てほしいこと */
 async function shownOf(c: C, o: OpenedFacility, period: Period, spans: Spans, now: Date) {
-  const counted = await c.var.store.stats.read(o.tenant.id, spans);
-  const { figures, before, advice } = summaryOf({ period, spans, counted, facility: o.facility, now });
+  const { stats: counts, courtUses } = c.var.store;
+  const courtIds = o.facility.courts.map(({ id }) => id);
+  const [counted, uses] = await Promise.all([
+    counts.read(o.tenant.id, spans),
+    courtUses.during(o.tenant.id, courtIds, [nextDays(now)]),
+  ]);
+  const { figures, before, advice } = summaryOf({ period, spans, counted, facility: o.facility, uses, now });
   const top = `/staff/t/${o.tenant.id}`;
   const shown = FIGURES.filter(({ id }) => id !== "sales" || isManager(o.role));
   return {
