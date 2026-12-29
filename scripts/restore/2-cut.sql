@@ -1,5 +1,5 @@
 -- D1 を控えから戻した直後に、戻した時点より後に取り消したもの（ログイン・招待・所属・停止など）を、もう一度取り消す。戻すと、失くした端末や、
--- 外したスタッフが、また入れるため。続けて 3-sync.sql を流す。流すのは 1 回だけ（後で流すと、戻した後に変えたものまで取り消す。2 回目は、
+-- 外したスタッフが、また入れるため。流すのは 1 回だけ（後で流すと、戻した後に変えたものまで取り消す。2 回目は、
 -- 次の文が誤りになって止まる）
 create table "cutOnce" ("id" text);
 
@@ -30,15 +30,24 @@ update "user" set "banned" = k."v" ->> 'banned', "banReason" = k."v" ->> 'reason
     "updatedAt" = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
   from "kept" k where k."type" = 'user' and k."id" = "user"."id" and k."v" is not null;
 
--- 会員のアドレスと電話番号のうち、控えと違うものを外す（前のアドレスを読める人が、ログインできないように）。いまのものは、3-sync.sql が入れる。
--- 2 人が入れ替えていても入るように、先にすべて外す
+-- お客さんの行を、いまの会員に結ぶ（会員がアドレスを変えると、前のアドレスのお客さんの行も、その会員のものになるため）。控えた会員が、戻した
+-- 所にまだいなければ、結ばない。1 人に 2 行になる施設があっても、止めずに飛ばす
+update or ignore "customer" set "userId" = k."v" from "kept" k
+  where k."type" = 'mine' and k."id" = "customer"."id" and k."v" in (select "id" from "user");
+-- 会員のアドレスと電話番号と、スタッフが直したお客さんのアドレスのうち、控えと違うものを外す（前のアドレスを読める人が、ログインしたり、
+-- 予約を見たりできないように）。いまのものは、4-sync.sql が入れる。2 人が入れ替えていても入るように、先にすべて外す。
+-- "emailVerified" を 0 にするのは、トリガー customer_follow_email が、その前に消えた人の行まで、前のアドレスを見て会員に結ばないように
+update "customer" set "email" = null from "kept" k
+  where k."type" = 'customer' and k."id" = "customer"."id" and k."v" is not null and k."v" ->> 'email' is not "customer"."email";
+update "user" set "emailVerified" = 0 from "kept" k
+  where k."type" = 'user' and k."id" = "user"."id" and k."v" ->> 'email' <> "user"."email";
 update "user" set "email" = "user"."id" || '@restore.invalid' from "kept" k
   where k."type" = 'user' and k."id" = "user"."id" and k."v" ->> 'email' <> "user"."email";
 update "user" set "phoneNumber" = null from "kept" k
   where k."type" = 'user' and k."id" = "user"."id" and k."v" is not null and k."v" ->> 'phone' is not "user"."phoneNumber";
 
 -- スタッフの所属と役割を、控えに合わせる。代表者にするのを先にする（最後の代表者は外せないため）。いまの代表者が、戻した時点より後に参加した
--- 施設では、前の代表者を外せないので、4-gone.sql の "leftOver" に出す
+-- 施設では、前の代表者を外せないので、3-gone.sql の "leftOver" に出す
 update "tenantMember" set "role" = 'owner'
   where "role" <> 'owner' and "id" in (select "id" from "kept" where "type" = 'staff' and "v" = 'owner');
 delete from "tenantMember" where "id" not in (select "id" from "kept" where "type" = 'staff')
