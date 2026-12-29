@@ -38,7 +38,7 @@ const summary = (over: Partial<Summary> = {}): Summary => ({
   figures: figures(),
   before: figures({ usage: { value: 25 }, newcomers: { value: 1 }, noShow: { value: 0 }, sales: { value: 23000 } }),
   advice: {
-    text: "木曜の 12〜14 時が、いちばん空いています（稼働率 0%）。",
+    text: "これからの 7 日に使える時間では、木曜の 12〜14 時が、いちばん空いています（稼働率 0%）。",
     label: "この時間でイベントを作る",
     to: "/events/new?date=2026-12-24&start=720&end=840",
   },
@@ -260,6 +260,16 @@ test("施設のスタッフへの招待: 施設の名前と役割、7 日以内�
   );
 });
 
+test("施設のスタッフへの招待: 施設の名前がアドレスの形でも、開けない形にする", () => {
+  for (const [name, shown] of [
+    ["umi.example.jp", "umi. example. jp"],
+    ["https://umi.example.jp/a", "（リンクは省略）"],
+  ] as const) {
+    const { text } = tenantInviteMail(config, "taro@example.jp", name, "member");
+    assert.ok(text.startsWith(`テスト会員で、「${shown}」の`), text);
+  }
+});
+
 test("運営が連絡先を直したときの通知: 運営が変えたこと、ログアウトしたこと、次にすることを書く", () => {
   const email = supportChangedMail(config, "taro@example.jp", WHEN, "email");
   assert.deepEqual(
@@ -321,7 +331,7 @@ test("週のまとめ: 施設・期間・4 つの数字と差・いちばん見�
 　前の期間は 0%（+20 ポイント）
 
 いちばん見てほしいこと
-木曜の 12〜14 時が、いちばん空いています（稼働率 0%）。
+これからの 7 日に使える時間では、木曜の 12〜14 時が、いちばん空いています（稼働率 0%）。
 進めるときは、施設の画面にログインし、「その他」の「数字」を開いて、「この時間でイベントを作る」を押してください。
 
 ${STOP}
