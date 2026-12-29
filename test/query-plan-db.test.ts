@@ -3,11 +3,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type CustomerFilter, narrowedBy } from "../src/domain/customer.ts";
 import { awayDays } from "../src/domain/stats-details.ts";
-import { eraseLine, staffLine } from "../src/domain/retention.ts";
+import { eraseLine, memberLine, staffLine } from "../src/domain/retention.ts";
 import { eraseCustomers, eraseStaff } from "../src/infra/db/retention.ts";
 import { cleanup } from "../src/infra/db/cleanup.ts";
 import { recordCourtDays } from "../src/infra/db/court-days.ts";
 import { mailOutboxStore } from "../src/infra/db/mail-outbox.ts";
+import { countUnused, eraseUnused, noticeUnused, settleNotices } from "../src/infra/db/unused-members.ts";
 import { mergedBy, type Twin } from "../src/domain/customer-merge.ts";
 import { booking, event, facilityDb, h, log, noMail, span, STAFF } from "./booking.ts";
 import { weeklyDb } from "./stats.ts";
@@ -539,7 +540,7 @@ test("もういない人の番号を、操作の記録から消すときは、�
   const { binding, planOf } = await opened();
   const plan = await planOf(() => cleanup(binding));
   assert.deepEqual(
-    plan.filter((step) => /USING INDEX auditLog_/.test(step)),
+    plan.filter((step) => / auditLog USING INDEX auditLog_/.test(step)),
     [
       "SEARCH auditLog USING INDEX auditLog_createdAt_idx (createdAt<?)",
       "SCAN auditLog USING INDEX auditLog_memberActor",
@@ -552,4 +553,16 @@ test("もういない人の番号を、操作の記録から消すときは、�
     plan.filter((step) => step === "SCAN auditLog"),
     [],
   );
+});
+
+test("1 年使っていない会員をさがすときは、会員を 1 回だけ端から読み、使った記録とお客さんの行と予約は、1 人ずつ索引で引く。予告を片付けるときと消すときは、予告した会員だけを読む", async () => {
+  const { binding, planOf } = await opened();
+  const line = memberLine(new Date());
+  const text = { subject: "", text: "" };
+  const scans = async (read: () => Promise<unknown>) =>
+    (await planOf(read)).filter((step) => /^SCAN \w/.test(step) && step !== "SCAN mailOutbox").toSorted();
+  assert.deepEqual(await scans(() => countUnused(binding, line)), ["SCAN u"]);
+  assert.deepEqual(await scans(() => noticeUnused(binding, line, text)), ["SCAN u", "SCAN w"]);
+  assert.deepEqual(await scans(() => eraseUnused(binding, line, text)), ["SCAN leaveNotice", "SCAN w", "SCAN w"]);
+  assert.deepEqual(await scans(() => binding.batch(settleNotices(binding, line))), ["SCAN w"]);
 });

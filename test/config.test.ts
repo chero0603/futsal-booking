@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
 import { loadBindings } from "../src/config.ts";
+import { mailEnabled } from "../src/domain/member.ts";
 
 const unused = () => {
   throw new Error("loadBindings は D1 を使わない");
@@ -112,6 +113,12 @@ test("スマホの通知を外に送るのは、PUSH_TRANSPORT が expo のと�
   assert.equal(push("console", LOCAL), "console");
   for (const BASE_URL of [PROD, "http://192.168.1.10:8787"]) assert.equal(push("console", BASE_URL), "off", BASE_URL);
   for (const unknown of ["", "fcm"]) assert.equal(push(unknown, PROD), "off", unknown);
+});
+
+test("AUTO_ERASE が on でも、メールの設定が足りなければ、メールを送らない設定になる（会員への予告も削除もしない。毎日の処理は test/http.test.ts）", () => {
+  const { config } = load({ ...SES, SES_SECRET_ACCESS_KEY: "", AUTO_ERASE: "on" });
+  assert.deepEqual([config.autoErase, mailEnabled(config)], ["on", false]);
+  assert.ok(mailEnabled(load({ ...SES, AUTO_ERASE: "on" }).config));
 });
 
 test("お客さんの情報を自動で消すのは、AUTO_ERASE が on のときだけ。count は数えるだけ。空・大文字・空白・打ち間違いなど、ほかの値では、何もしない", () => {

@@ -12,6 +12,7 @@ import { recordCourtDays } from "./infra/db/court-days.ts";
 import { dispatch, EVERY_MINUTE } from "./infra/notification-outbox.ts";
 import { enqueueReminders } from "./infra/reminders.ts";
 import { senderOf } from "./infra/sender.ts";
+import { sweepMembers } from "./infra/unused-members.ts";
 import { enqueueWeeklyMails } from "./infra/weekly-mails.ts";
 
 export default {
@@ -35,35 +36,42 @@ export default {
     const log = createLogger("cron");
     if (controller.cron === "23 18 * * *") {
       const now = new Date(controller.scheduledTime);
-      const cleaned = Promise.all([cleanup(env.DB), cleanupIcons(env.DB, env.ICONS, new Date())]).catch(() => {
-        log.emit({ event: "cleanup.failed" });
-        throw new Error("cleanup.failed");
-      });
+      const config = loadBindings(env)?.config;
+      const failed =
+        (
+          event:
+            | "cleanup.failed"
+            | "court_day.record_failed"
+            | "member.sweep_failed"
+            | "customer.erase_failed"
+            | "staff.erase_failed",
+        ) =>
+        () => {
+          log.emit({ event });
+          throw new Error(event);
+        };
+      const cleaned = cleanup(env.DB).catch(failed("cleanup.failed"));
       // 控えられなければ、次の日に補う
-      const recorded = recordCourtDays(env.DB, now).catch(() => {
-        log.emit({ event: "court_day.record_failed" });
-        throw new Error("court_day.record_failed");
-      });
-      ctx.waitUntil(cleaned);
-      ctx.waitUntil(recorded);
+      const recorded = recordCourtDays(env.DB, now).catch(failed("court_day.record_failed"));
+      const swept = Promise.allSettled([cleaned, recorded])
+        .then(() => config && sweepMembers(env.DB, config, now, log.emit))
+        .catch(failed("member.sweep_failed"));
+      // 消した会員の画像も同じ回で消えるように、会員の削除を終えてから行う（削除が失敗しても行う）
+      const icons = Promise.allSettled([swept])
+        .then(() => cleanupIcons(env.DB, env.ICONS, new Date()))
+        .catch(failed("cleanup.failed"));
+      for (const work of [cleaned, recorded, swept, icons]) ctx.waitUntil(work);
       // 期限を過ぎたお客さんの情報と、続けて、外れたスタッフ・使えない招待・停止した管理者の情報を消す。途中で止められても（CPU の上限
       // など）、ほかの処理が済んでいるように、終わるのを待ってから始める。消し残しは、次の日に選び直す
-      const mode = loadBindings(env)?.config.autoErase ?? "off";
+      const mode = config?.autoErase ?? "off";
       if (mode === "off") return;
-      const customers = Promise.allSettled([cleaned, recorded])
+      const customers = Promise.allSettled([icons])
         .then(() => eraseCustomers(env.DB, mode, eraseLine(dateOf(now)), log.emit))
-        .catch(() => {
-          log.emit({ event: "customer.erase_failed" });
-          throw new Error("customer.erase_failed");
-        });
+        .catch(failed("customer.erase_failed"));
       const staff = Promise.allSettled([customers])
         .then(() => eraseStaff(env.DB, mode, staffLine(now), log.emit))
-        .catch(() => {
-          log.emit({ event: "staff.erase_failed" });
-          throw new Error("staff.erase_failed");
-        });
-      ctx.waitUntil(customers);
-      ctx.waitUntil(staff);
+        .catch(failed("staff.erase_failed"));
+      for (const work of [customers, staff]) ctx.waitUntil(work);
     }
     if (controller.cron === "* * * * *") {
       const bindings = loadBindings(env);

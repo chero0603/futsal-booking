@@ -8,9 +8,12 @@ import {
   GUEST_NOTE,
   eraseLine,
   eraseSteps,
+  LEAVING,
+  memberLine,
   noticeLine,
   STAFF_ERASED,
   staffLine,
+  suspendedLine,
 } from "../src/domain/retention.ts";
 import { decision as test } from "./decision.ts";
 
@@ -66,4 +69,32 @@ test("お客さんと施設に知らせる文と、1 晩の上限は、決まり
   );
   assert.deepEqual(ERASED, { people: 200, rows: 8000 });
   assert.equal(STAFF_ERASED, 50);
+});
+
+test("会員の境目: 335 日前の日の 0 時より前を最後に使っていない人に予告し、30 日前の日の 0 時より前に予告した人を消す。メールは朝 10 時から 24 時間", () => {
+  const now = new Date("2027-11-30T18:23:00.000Z");
+  assert.deepEqual(memberLine(now), {
+    now,
+    today: "2027-12-01",
+    unusedSince: new Date("2026-12-30T15:00:00.000Z"),
+    noticedBefore: new Date("2027-10-31T15:00:00.000Z"),
+    sendAt: new Date("2027-12-01T01:00:00.000Z"),
+    giveUpAt: new Date("2027-12-02T01:00:00.000Z"),
+    eraseOn: "2028-01-01",
+  });
+  // 予告に書いた日に消え、その前の日には、まだ消えない
+  assert.ok(now < memberLine(new Date("2027-12-31T18:23:00.000Z")).noticedBefore);
+  assert.ok(now >= memberLine(new Date("2027-12-30T18:23:00.000Z")).noticedBefore);
+  assert.deepEqual(LEAVING, { people: 100, tries: 3, uses: 2000 });
+});
+
+test("予告するまでは、本人の操作の記録が残っている", () => {
+  const now = new Date("2028-03-01T18:23:00.000Z");
+  assert.ok(daysBetween(memberLine(now).unusedSince, now) < AUDIT_LOG_DAYS);
+});
+
+test("停止から 1 年たった日は、同じ月と日。うるう日の停止は、次の年の 2 月の終わりの日", () => {
+  assert.equal(suspendedLine("2027-12-11"), "2026-12-11");
+  assert.equal(suspendedLine("2029-02-28"), "2028-02-28");
+  assert.equal(suspendedLine("2028-02-29"), "2027-02-28");
 });

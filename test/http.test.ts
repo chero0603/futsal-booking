@@ -12,6 +12,7 @@ import { make } from "./events.ts";
 import {
   adminTab,
   addMember,
+  addOther,
   addStaff,
   addTenant,
   CODE_REFUSED,
@@ -722,6 +723,16 @@ test("入口: 毎日の掃除は、終わるまで続くよう実行環境に渡
   assert.deepEqual(app.db.prepare('SELECT "id" FROM "verification"').all(), []);
 });
 
+/** 1 つが失敗しても、続けて動く分が、すべて終わるまで待つ app */
+function patient(app: App) {
+  const later: Promise<unknown>[] = [];
+  const waitUntil = (work: Promise<unknown>) => void later.push(work);
+  const context = z.custom<App["context"]>().parse({ waitUntil });
+  const settle = async () => {
+    await Promise.allSettled(later);
+  };
+  return { ...app, context, settle };
+}
 /** 6 か月使っていない人 2 人（1 人は、もう 1 日たつと期限が来る）と、使っている人がいるところ。NIGHT は、毎日の処理の時刻 */
 const NIGHT = Date.parse("2027-01-05T18:23:00.000Z");
 function withOldCustomers(t: TestContext, autoErase: AppConfig["autoErase"]) {
@@ -735,11 +746,12 @@ function withOldCustomers(t: TestContext, autoErase: AppConfig["autoErase"]) {
   const LINE = z.object({ severity: z.string(), phase: z.string(), event: z.string(), people: z.number().optional() });
   /** ログに出た、重さ・出来事・人数。人の情報と番号が入っていないことも確かめる */
   const logged = () =>
-    [...errors.mock.calls, ...infos.mock.calls].map(({ arguments: [line] }) => {
+    [...errors.mock.calls, ...infos.mock.calls].flatMap(({ arguments: [line] }) => {
+      if (String(line).startsWith("[mail]")) return [];
       assert.doesNotMatch(String(line), /人|0901|0903|0905|t1|みなと/);
       const { severity, phase, event, people } = LINE.parse(JSON.parse(String(line)));
       assert.equal(phase, "cron");
-      return [severity, event, people];
+      return [[severity, event, people]];
     });
   const left = () =>
     app.db
@@ -748,17 +760,6 @@ function withOldCustomers(t: TestContext, autoErase: AppConfig["autoErase"]) {
       .map((row) => row["id"]);
   const cleaned = () => app.db.prepare('SELECT "id" FROM "verification"').all().length === 0;
   return { app, logged, left, cleaned };
-}
-
-/** 毎日の処理を NIGHT に動かし、1 つが失敗しても、続けて動く分が、すべて終わるまで待つ */
-async function runWholeNight(app: App) {
-  const later: Promise<unknown>[] = [];
-  const waitUntil = (work: Promise<unknown>) => void later.push(work);
-  const context = z.custom<typeof app.context>().parse({ waitUntil });
-  const settle = async () => {
-    await Promise.allSettled(later);
-  };
-  await runCron({ ...app, context, settle }, DAILY, NIGHT);
 }
 
 test("入口: 毎日の処理は、設定が on なら、6 か月たったお客さんの情報を消し、人数だけを INFO で残す。消す人がいない夜は、何も残さない", async (t) => {
@@ -821,7 +822,7 @@ test("入口: 毎日の処理は、続けて、外れたスタッフ・使えな
   const counted = ["customer", "invitation", "staff", "admin"].map((kind) => ["INFO", `${kind}.erase_counted`, 1]);
   assert.deepEqual([left(), logged()], [before, counted]);
   app.bindings.config.autoErase = "on";
-  await runWholeNight(app);
+  await runCron(patient(app), DAILY, NIGHT);
   assert.deepEqual(left(), [["明日の人"], [], ["使う人"]]);
   const erased = ["invitation", "staff", "admin"].map((kind) => ["INFO", `${kind}.erased`, 1]);
   assert.deepEqual(logged(), [["ERROR", "customer.erase_failed", undefined], ...counted, ...erased]);
@@ -851,7 +852,7 @@ test("入口: お客さんの情報を消し始めるのは、ほかの夜の処
     if (sql.includes('"courtDayRun"') || batch.some((each) => each.includes('"courtDayRun"'))) ran.push("courtDay");
     if (sql.includes('DELETE FROM "customer"') || sql.includes("LIMIT ?3")) ran.push("erase");
   };
-  await runWholeNight(app);
+  await runCron(patient(app), DAILY, NIGHT);
   assert.deepEqual([...new Set(ran)].sort(), ["cleanup", "courtDay", "erase"]);
   assert.ok(ran.indexOf("erase") > Math.max(ran.lastIndexOf("cleanup"), ran.lastIndexOf("courtDay")), ran.join());
   assert.deepEqual(left(), ["明日の人", "新しい人"]);
@@ -859,6 +860,88 @@ test("入口: お客さんの情報を消し始めるのは、ほかの夜の処
     ["ERROR", "cleanup.failed", undefined],
     ["INFO", "customer.erased", 1],
   ]);
+});
+
+/** 1 年使っていない会員 u1（アイコンの画像がある）と、使っている会員 u2 がいるところ。night は、NIGHT から days 日後の、毎日の処理 */
+function withOldMember(t: TestContext, over: Partial<AppConfig>) {
+  const seen = withOldCustomers(t, over.autoErase ?? "on");
+  const { app } = seen;
+  Object.assign(app.bindings.config, over);
+  t.mock.timers.enable({ apis: ["Date"], now: NIGHT });
+  addMember(app, { iconKey: "old", createdAt: "2025-01-01T00:00:00.000Z" });
+  addOther(app, { iconKey: "live", createdAt: "2027-01-01T00:00:00.000Z" });
+  for (const key of ["old", "live"]) app.icons.set(`icons/${key}.webp`, new Uint8Array());
+  const night = async (days: number) => {
+    t.mock.timers.setTime(NIGHT + days * 864e5);
+    await runCron(app, DAILY, NIGHT + days * 864e5);
+  };
+  const members = () =>
+    app.db
+      .prepare('SELECT "id" FROM "user" ORDER BY "id"')
+      .all()
+      .map((row) => row["id"]);
+  const waiting = () =>
+    app.db
+      .prepare('SELECT "to" FROM "mailOutbox"')
+      .all()
+      .map((row) => row["to"]);
+  return { ...seen, night, members, waiting };
+}
+
+test("入口: 毎日の処理は、設定が on なら、1 年使っていない会員に予告し、使われなければ消す。アイコンの画像も同じ回で消え、ログには人数だけを残す", async (t) => {
+  const { app, night, members, waiting, logged, left } = withOldMember(t, { autoErase: "on" });
+  await night(0);
+  assert.deepEqual([members(), waiting(), app.icons.size], [["u1", "u2"], [TARO], 2]);
+  // 朝 10 時までは送らない
+  const mailing = async (hour: number) => {
+    t.mock.timers.setTime(timeOf("2027-01-06", h(hour)).getTime());
+    await runCron(app, MAILING, timeOf("2027-01-06", h(hour)).getTime());
+    return app.mails().map(({ to, subject }) => [to, subject]);
+  };
+  assert.deepEqual(await mailing(9), []);
+  assert.deepEqual(await mailing(10), [[TARO, "【テスト会員】1年近く使われていないため、会員の情報を消します"]]);
+  await night(30);
+  assert.deepEqual([members(), waiting(), app.icons.size], [["u1", "u2"], [], 2]);
+  await night(31);
+  assert.deepEqual([members(), waiting(), [...app.icons.keys()]], [["u2"], [TARO], ["icons/live.webp"]]);
+  assert.deepEqual(left(), ["新しい人"]);
+  assert.deepEqual(
+    logged().filter(([, event]) => String(event).startsWith("member.")),
+    [
+      ["INFO", "member.noticed", 1],
+      ["INFO", "member.erased", 1],
+    ],
+  );
+});
+
+test("入口: 毎日の処理は、設定が count なら、予告する会員の人数だけを残す。off か、メールを送らない設定なら、会員には何もせず、ほかの処理は続ける", async (t) => {
+  const { app, night, members, waiting, logged, left, cleaned } = withOldMember(t, { autoErase: "count" });
+  await night(0);
+  assert.deepEqual(logged(), [
+    ["INFO", "member.notice_counted", 1],
+    ["INFO", "customer.erase_counted", 1],
+  ]);
+  app.bindings.config.autoErase = "off";
+  await night(1);
+  assert.equal(logged().length, 2);
+  Object.assign(app.bindings.config, { autoErase: "on", mail: { transport: "off" } });
+  await night(2);
+  assert.deepEqual([members(), waiting(), cleaned(), left()], [["u1", "u2"], [], true, ["新しい人"]]);
+});
+
+test("入口: 会員の予告に失敗しても、画像の掃除とお客さんの削除は行う。失敗を ERROR で残し、次の日にやり直す", async (t) => {
+  const { app, night, waiting, logged, left } = withOldMember(t, { autoErase: "on" });
+  app.icons.set("icons/unused.webp", new Uint8Array());
+  app.db.exec(`CREATE TRIGGER "broken" BEFORE INSERT ON "leaveNotice" BEGIN SELECT RAISE(ABORT, '古い人'); END`);
+  await runCron(patient(app), DAILY, NIGHT);
+  assert.deepEqual([waiting(), app.icons.size, left()], [[], 2, ["明日の人", "新しい人"]]);
+  assert.deepEqual(logged(), [
+    ["ERROR", "member.sweep_failed", undefined],
+    ["INFO", "customer.erased", 1],
+  ]);
+  app.db.exec('DROP TRIGGER "broken"');
+  await night(1);
+  assert.deepEqual(waiting(), [TARO]);
 });
 
 test("入口: 1 分ごとの処理は、送信待ちの通知を送る。D1 が使えなければ、ログに残す", async (t) => {

@@ -213,3 +213,24 @@ test("理由を残す前に停止した会員の画面は、理由が無くて�
   ]);
   assert.equal(screen(await tab.get(MEMBER)).heading, "たろう利用停止中");
 });
+
+test("停止から 1 年たった会員は、会員の画面を開くと、探さなくても並び、その会員の画面にも、消すかどうかを決めるよう出る。連絡先は伏せる", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: T0 });
+  const { app, tab, operate } = await opened(t);
+  await operate("/suspend", { suspendReason: REASON });
+  const NOTE = "利用停止中の会員の情報は、自動では消えません。残すか消すかを、1 人ずつ決めてください。";
+  /** 日本時間の at に、入り直して開いた、会員の画面と、会員 u1 の画面の「停止した日」 */
+  const openedAt = async (at: string, id: string) => {
+    t.mock.timers.setTime(Date.parse(at));
+    const later = await adminTab(app, id, `${id}@example.jp`);
+    const { text } = await later.get("/admin/members");
+    const listed = /<h2>停止から 1 年たった会員<\/h2>(.*?)<\/section>/s.exec(text)?.[1] ?? null;
+    return [listed && plain(listed), (await stopped(later))[0]?.[1]];
+  };
+  assert.doesNotMatch((await tab.get("/admin/members")).text, /1 年たった/);
+  assert.deepEqual(await openedAt("2027-12-10T23:59:00+09:00", "boss2"), [null, "2026年12月11日"]);
+  assert.deepEqual(await openedAt("2027-12-11T00:00:00+09:00", "boss3"), [
+    `${NOTE} たろう 利用停止中 山田 太郎 ta**@example.jp 090****2222 ID: u1`,
+    `2026年12月11日 停止から 1 年たちました。${NOTE}`,
+  ]);
+});

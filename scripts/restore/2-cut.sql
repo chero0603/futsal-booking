@@ -13,6 +13,9 @@ delete from "adminVerification";
 update "tenantInvitation" set "status" = 'canceled' where "status" = 'pending';
 update "booking" set "shareKey" = null where "shareKey" is not null;
 
+-- 1 年使っていない会員への予告を、すべて消す（古い予告で、会員を消さないように。使っていなければ、予告からやり直す）
+delete from "leaveNotice";
+
 -- 控えに無いログイン方法（LINE・Google・パスキー）を消す
 delete from "account" where "id" not in (select "id" from "kept" where "type" = 'login');
 delete from "passkey" where "id" not in (select "id" from "kept" where "type" = 'login');

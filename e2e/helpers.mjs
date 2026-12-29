@@ -25,9 +25,9 @@ export async function waitMail(pred, since, timeout = 8000) {
   throw new Error("メールがログに出ませんでした");
 }
 /** 1 分ごとの処理（Workers の cron）を、決まった時刻が time（Date）の回として動かし、終わるまで待つ。その間に、ログに出たメールを返す */
-export async function cronAt(time) {
+export async function cronAt(time, cron = "* * * * *") {
   const mark = log.length;
-  const query = new URLSearchParams({ cron: "* * * * *", time: String(time.getTime()) });
+  const query = new URLSearchParams({ cron, time: String(time.getTime()) });
   const res = await fetch(`${B}/cdn-cgi/local/scheduled?${query}`);
   assert.equal(res.status, 200, await res.text());
   // メールは、処理が終わった後に、少し遅れてログに出ることがある
@@ -117,6 +117,7 @@ export async function startSmtpServer(password) {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   return {
     port: server.address().port,
+    inbox,
     /** pred に合うメールが届くまで待つ */
     async wait(pred, timeout = 8000) {
       for (const end = Date.now() + timeout; Date.now() < end; await sleep(200)) {

@@ -152,14 +152,28 @@ ${pager(v.page, v.hasNext, pageLink)}
 ${homeLink}`;
 };
 
+/** 停止から 1 年たった会員の扱い（docs/data-retention.md「1 年使っていない会員」） */
+const OVERDUE_NOTE = "利用停止中の会員の情報は、自動では消えません。残すか消すかを、1 人ずつ決めてください。";
 /** 会員をさがす値の長さの上限 */
 export const MAX_SEARCH = 254;
-/** 会員の検索。members の連絡先は伏せた形で渡す。お名前は無ければ空、電話番号は無ければ null */
-export const membersBody = (v: {
-  members:
-    | { id: string; username: string; name: string; email: string; phone: string | null; suspended: boolean }[]
-    | null;
-}): Html => html`
+type MemberRow = {
+  id: string;
+  username: string;
+  name: string;
+  email: string;
+  phone: string | null;
+  suspended: boolean;
+};
+const memberRows = (members: MemberRow[]) =>
+  html`<ul class="rows">${members.map(
+    (m) =>
+      html`<li><div><a href="/admin/members/${m.id}">${m.username}</a>${m.suspended ? SUSPENDED_TAG : ""}<p class="small">${m.name || "お名前なし"}<br>${m.email}　${m.phone ?? "電話番号なし"}<br>ID: ${m.id}</p></div></li>`,
+  )}</ul>`;
+/**
+ * 会員の検索。連絡先は伏せた形で渡す。お名前は無ければ空、電話番号は無ければ null。members は探した結果（探す前なら null）、overdue は、
+ * 停止から 1 年たった会員
+ */
+export const membersBody = (v: { members: MemberRow[] | null; overdue: MemberRow[] }): Html => html`
 <h1>会員</h1>
 <form method="post" action="/admin/members" class="stack">
 <label for="q">メールアドレス・携帯電話番号・会員の ID</label>
@@ -171,11 +185,15 @@ ${
   v.members === null
     ? ""
     : v.members.length
-      ? html`<section><ul class="rows">${v.members.map(
-          (m) =>
-            html`<li><div><a href="/admin/members/${m.id}">${m.username}</a>${m.suspended ? SUSPENDED_TAG : ""}<p class="small">${m.name || "お名前なし"}<br>${m.email}　${m.phone ?? "電話番号なし"}<br>ID: ${m.id}</p></div></li>`,
-        )}</ul></section>`
+      ? html`<section>${memberRows(v.members)}</section>`
       : html`<p>見つかりませんでした。</p>`
+}
+${
+  v.overdue.length
+    ? html`<section><h2>停止から 1 年たった会員</h2>
+<p class="small">${OVERDUE_NOTE}</p>
+${memberRows(v.overdue)}</section>`
+    : ""
 }
 ${homeLink}`;
 
@@ -200,10 +218,11 @@ ${textField(SUSPEND_REASON, reason, errors)}
 <button type="submit" class="btn btn-danger">利用を停止する</button>
 </form></section>`;
 
+type Suspension = { on: string; reason: string; isOverdue: boolean };
 /** 利用を停止した日と理由。null は、会員の行に残す前に停止した会員（操作の記録には 1 年残る） */
-const suspensionFacts = (suspension: { on: string; reason: string } | null) =>
+const suspensionFacts = (suspension: Suspension | null) =>
   suspension
-    ? html`<dt>停止した日</dt><dd>${suspension.on}</dd>
+    ? html`<dt>停止した日</dt><dd>${suspension.on}${suspension.isOverdue ? html`<br>停止から 1 年たちました。${OVERDUE_NOTE}` : ""}</dd>
 <dt>停止した理由</dt><dd>${suspension.reason}</dd>`
     : html`<dt>停止した日と理由</dt><dd>残っていません。下の「この会員の操作の記録」で確かめてください。</dd>`;
 
@@ -218,7 +237,7 @@ export const memberBody = (v: {
     phone: string | null;
     createdAt: string;
     suspended: boolean;
-    suspension: { on: string; reason: string } | null;
+    suspension: Suspension | null;
   };
   notice: string | null;
   failed: boolean;

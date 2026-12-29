@@ -4,10 +4,12 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { maskEmail } from "../../domain/email.ts";
+import { dateOf } from "../../domain/jst.ts";
 import { supportChangedMail } from "../../domain/mail.ts";
 import { fullName } from "../../domain/member.ts";
 import { mobilePhone, normalizeField } from "../../domain/fields.ts";
 import { maskPhone } from "../../domain/phone.ts";
+import { suspendedLine } from "../../domain/retention.ts";
 import { longDate } from "../../domain/schedule.ts";
 import { formatJst } from "../../domain/ua.ts";
 import type { AppEnv, C } from "../../http/context.ts";
@@ -36,9 +38,23 @@ const searchForm = z.object({ q: field.transform((v) => v.trim().slice(0, MAX_SE
 /** どの画面・操作も、10 分以内のパスキーでの確認を求める（会員の連絡先を扱うため） */
 const guard = (c: C, next = MEMBERS) => requireAdmin(c, { fresh: true, next });
 
+type Found = Awaited<ReturnType<C["var"]["store"]["members"]["search"]>>;
+/** 一覧に出す会員（連絡先は伏せる） */
+const rowsOf = (found: Found) =>
+  found.map((m) => ({
+    id: m.id,
+    username: m.username,
+    name: fullName(m.familyName, m.givenName),
+    email: maskEmail(m.email),
+    phone: m.phoneNumber && maskPhone(m.phoneNumber),
+    suspended: m.suspended,
+  }));
+
 members.get(MEMBERS, async (c) => {
   const s = await guard(c);
-  return s instanceof Response ? s : render(c, "会員", membersBody({ members: null }), { form: true });
+  if (s instanceof Response) return s;
+  const overdue = await c.var.store.members.suspendedUntil(suspendedLine(dateOf(new Date())));
+  return render(c, "会員", membersBody({ members: null, overdue: rowsOf(overdue) }), { form: true });
 });
 
 // 探す値（連絡先）を URL・履歴・ログに残さないよう POST で受け、画面にも戻さない
@@ -47,15 +63,7 @@ members.post(MEMBERS, async (c) => {
   if (s instanceof Response) return s;
   const { q } = await readForm(c, searchForm);
   const found = q ? await c.var.store.members.search(q, mobilePhone(q)) : [];
-  const list = found.map((m) => ({
-    id: m.id,
-    username: m.username,
-    name: fullName(m.familyName, m.givenName),
-    email: maskEmail(m.email),
-    phone: m.phoneNumber && maskPhone(m.phoneNumber),
-    suspended: m.suspended,
-  }));
-  return render(c, "会員", membersBody({ members: list }), { form: true });
+  return render(c, "会員", membersBody({ members: rowsOf(found), overdue: [] }), { form: true });
 });
 
 const memberPage = async (c: C, id: string, values: Record<string, string> = {}, errors: FieldError[] = []) => {
@@ -71,7 +79,11 @@ const memberPage = async (c: C, id: string, values: Record<string, string> = {},
       phone: m.phoneNumber && maskPhone(m.phoneNumber),
       createdAt: formatJst(m.createdAt),
       suspended: m.suspended,
-      suspension: m.suspension && { on: longDate(m.suspension.on), reason: m.suspension.reason },
+      suspension: m.suspension && {
+        on: longDate(m.suspension.on),
+        reason: m.suspension.reason,
+        isOverdue: m.suspension.on <= suspendedLine(dateOf(new Date())),
+      },
     },
     ...doneNotice(c, DONE_NOTICES),
     values,
