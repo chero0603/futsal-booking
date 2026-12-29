@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { Actor } from "../src/domain/audit.ts";
+import { codeText } from "../src/domain/booking.ts";
 import { type CustomerFilter, narrowedBy, searchKeys } from "../src/domain/customer.ts";
 import { isTwin, mergedBy } from "../src/domain/customer-merge.ts";
 import { addDays } from "../src/domain/jst.ts";
@@ -1717,7 +1718,14 @@ test("手順の文は、これからの予約か申し込みがある人・停�
   for (const id of ["booked", "entered", "same"]) assert.deepEqual(follow(db, "DELETE FROM user", id), [id]);
 });
 
-test("手順の文で受付番号から引くと、予約でも申し込みでも、その人の、同じアドレスの行だけが、どの施設のものも出る", async () => {
+/** 手順書の、語 word を含むコマンドの文に、番号を入れて流す */
+function look({ db }: Db, word: string, id: string) {
+  const line = GUIDE.split("\n").find((text) => text.includes("--command") && text.includes(word));
+  const sql = line?.match(/--command "([^"]+)"$/)?.[1] ?? assert.fail(`${word} の文が無い`);
+  return db.prepare(sql.replaceAll(/<[^>']*番号>/g, id)).all();
+}
+
+test("手順の文で、受付番号（メールと同じ、空白の入った形でも）かお客さんの番号から引くと、その人の、同じアドレスの行だけが、どの施設のものも、アドレスと一緒に出る", async () => {
   const db = facilityDb();
   putCustomer(db.db, "a", { email: "taro@example.jp" });
   putCustomer(db.db, "a2", { tenantId: "t2", email: "taro@example.jp" });
@@ -1726,17 +1734,37 @@ test("手順の文で受付番号から引くと、予約でも申し込みで�
   putBooking(db, "a", PAST);
   putBooking(db, "none", PAST, { courtId: "B" });
   await putEntryOn(db, "b", PAST);
-  const [[entry = ""] = []] = db.rows("eventEntry", "code");
-  const line = GUIDE.split("\n").find((text) => text.includes("<受付番号>")) ?? assert.fail();
-  const sql = String(line.match(/--command "([^"]+)"$/)?.[1]);
-  const idsOf = (code: string) =>
-    db.db
-      .prepare(sql.replaceAll("<受付番号>", code))
-      .all()
-      .map((row) => String(row["id"]))
-      .sort();
-  assert.deepEqual(
-    [idsOf(`a/${PAST}`), idsOf(`none/${PAST}`), idsOf(String(entry)), idsOf("違う")],
-    [["a", "a2"], ["none"], ["b"], []],
+  db.db.exec(
+    `UPDATE "booking" SET "code" = '12345678' WHERE "customerId" = 'a'; UPDATE "eventEntry" SET "code" = '87654321'`,
   );
+  const found = (number: string) =>
+    look(db, "<受付番号", number)
+      .map((row) => [row["id"], row["email"] ?? "null"].join(" "))
+      .sort();
+  const taro = ["a taro@example.jp", "a2 taro@example.jp"];
+  for (const number of ["12345678", codeText("12345678"), "a", "a2"]) assert.deepEqual(found(number), taro, number);
+  assert.deepEqual(
+    [found(codeText("87654321")), found("none"), found("違う")],
+    [["b jiro@example.jp"], ["none null"], []],
+  );
+});
+
+test("手順の文で、会員の番号から、予約と申し込みの施設・日本時間の日時・状態が出る。スタッフが同じアドレスで入れたものも出て、ほかの人のものは出ない", async () => {
+  const db = facilityDb();
+  db.addUser("u1", "taro@example.jp");
+  putCustomer(db.db, "mine", { userId: "u1", email: "taro@example.jp" });
+  putCustomer(db.db, "same", { tenantId: "t2", email: "taro@example.jp" });
+  putCustomer(db.db, "other", { email: "jiro@example.jp" });
+  await putEntryOn(db, "mine", PAST);
+  putBooking(db, "same", FUTURE, { courtId: "Z", tenantId: "t2" });
+  putBooking(db, "other", PAST);
+  const names = new Map(db.rows("tenant", "id", "name").map(([id, name]) => [id, name]));
+  assert.deepEqual(
+    look(db, "WITH mine", "u1").map((row) => Object.values(row)),
+    [
+      [names.get("t2"), "booked", `${FUTURE} 10:00`, `${FUTURE} 11:00`],
+      [names.get("t1"), "booked", `${PAST} 19:00`, `${PAST} 21:00`],
+    ],
+  );
+  assert.deepEqual(look(db, "WITH mine", "none"), []);
 });
