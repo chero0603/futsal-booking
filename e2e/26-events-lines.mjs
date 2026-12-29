@@ -183,12 +183,14 @@ const enlarge = (page, times) =>
 /** 画面の中身の横幅と、折らないもの（w-one）を囲まないときの横幅。文字の幅は機械の字体で違い、囲まなくてもはみ出す画面もあるので、2 つを比べる */
 const contents = (page) =>
   page.evaluate(() => {
-    const wholes = [...document.querySelectorAll("w-one")];
-    const widthWith = (whiteSpace) => {
-      for (const { style } of wholes) style.whiteSpace = whiteSpace;
-      return document.documentElement.scrollWidth;
-    };
-    return { free: widthWith("inherit"), marked: widthWith("") };
+    const { body, documentElement } = document;
+    const marked = documentElement.scrollWidth;
+    const plain = body.cloneNode(true);
+    for (const mark of plain.querySelectorAll("w-run, w-one")) mark.replaceWith(...mark.childNodes);
+    body.replaceWith(plain);
+    const free = documentElement.scrollWidth;
+    plain.replaceWith(body);
+    return { free, marked };
   });
 
 const TOP = "/staff/t/kobushi";
@@ -271,11 +273,11 @@ await step(
   },
 );
 
-await step("4 面の施設の台帳とスケジュール表は、スマホでも、マスの文とコートの名前の右が切れない", async () => {
+await step("4 面の施設の表は、マスの文とコートの名前の右が切れず、入るものは途中で折れない", async () => {
   /** 表のマスとコートの名前で、右が切れている文 */
-  const cut = (page) =>
+  const cut = (page, area) =>
     page
-      .locator(".line li, .line li :not(.unseen), .court-names b")
+      .locator(area)
       .evaluateAll((cells) =>
         cells.filter((v) => v.clientWidth && v.scrollWidth > v.clientWidth).map((v) => v.innerText),
       );
@@ -287,11 +289,25 @@ await step("4 面の施設の台帳とスケジュール表は、スマホでも
   ]) {
     await page.goto(B + path);
     await page.locator(".line .event").first().waitFor();
+    // 押せるマスとコートの見出しの、読み上げの名前は、中の文と同じ（空きのマスだけは、日付とコートも付く）
+    const names = await page
+      .locator(".line li:not(.free) a, .court-name")
+      .evaluateAll((all) => all.map((v) => [v.ariaLabel, Array.from(v.childNodes, (c) => c.textContent).join(" ")]));
+    assert.ok(names.length > 4);
+    for (const [name, text] of names) assert.equal(name, text);
     for (const width of [320, 360, 390, 430]) {
       await page.setViewportSize({ width, height: 780 });
-      assert.deepEqual(await cut(page), [], `${path} の幅 ${width}`);
+      assert.deepEqual(
+        await cut(page, ".line li, .line li :not(.unseen), .court-names b"),
+        [],
+        `${path} の幅 ${width}`,
+      );
       await fits(page);
     }
+    // PC では、コートの名前は行の左に出る。マスは 1 行だけ
+    await page.setViewportSize({ width: 1240, height: 780 });
+    assert.deepEqual(await cut(page, ".court-name"), [], `${path} の幅 1240`);
+    await fits(page);
   }
   await staff.context().close();
   await guest.context().close();
