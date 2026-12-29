@@ -389,7 +389,9 @@ test("戻した後にまた使い始めた人は、ログアウトしていて�
       putCustomer(f.db, "ログインだけの会員の、結ばない行", { createdAt: LONG_AGO, phone: "", email: "v@example.jp" });
       f.member("行の無い会員", "w@example.jp", { isCustomer: false });
       f.member("スタッフが予約を入れた会員");
-      f.db.exec(`UPDATE "customer" SET "email" = NULL WHERE "id" = 'スタッフが予約を入れた会員 の行'`);
+      f.db.exec(
+        `UPDATE "customer" SET "email" = NULL WHERE "id" IN ('スタッフが予約を入れた会員 の行', 'ログアウトした会員 の行')`,
+      );
       // 戻した時点より前のログインと予約は、また使い始めたことにならない
       f.insert("auditLog", { ...SIGN_IN, id: "前のログイン", targetId: "退会した会員", createdAt: LONG_AGO });
       f.book("退会した会員 の行", ["A"], PAST, at(10), BOOKED);
@@ -583,6 +585,12 @@ test("別の人にまとまって消えた人は、同じアドレスを使い�
       const add = (id: string, email: string, emailUsed = 0) =>
         putCustomer(f.db, id, { createdAt: LONG_AGO, phone: "0312345678", email, emailUsed });
       add("会員の行にまとめた人", "g@example.jp", 1);
+      // 予約が無く、申し込みだけの人も、同じ
+      f.member("まとめた先の会員 2", "e@example.jp", { isCustomer: false });
+      putCustomer(f.db, "先 2", { createdAt: LONG_AGO, phone: "0312345678", userId: "まとめた先の会員 2" });
+      f.member("使い始めた会員 2", "m2@example.jp");
+      add("会員の行にまとめた、申し込みだけの人", "e@example.jp", 1);
+      f.hold(["B"], PAST, at(10), { entries: [["会員の行にまとめた、申し込みだけの人", 1]] });
       add("アドレスを消してまとめた人", "w@example.jp");
       add("残る人", "k@example.jp");
       f.book("会員の行にまとめた人", ["A"], PAST, at(10));
@@ -592,6 +600,9 @@ test("別の人にまとまって消えた人は、同じアドレスを使い�
       await mergeInto(f, "まとめた先の会員 の行", "会員の行にまとめた人");
       f.change("まとめた先の会員", "email", "g2@example.jp");
       f.change("使い始めた会員", "email", "g@example.jp");
+      await mergeInto(f, "先 2", "会員の行にまとめた、申し込みだけの人");
+      f.change("まとめた先の会員 2", "email", "e2@example.jp");
+      f.change("使い始めた会員 2", "email", "e@example.jp");
       await correct(f, "アドレスを消してまとめた人", null);
       await mergeInto(f, "残る人", "アドレスを消してまとめた人");
       f.db.exec(`DELETE FROM "user" WHERE "id" = '退会した会員'`);
@@ -601,16 +612,24 @@ test("別の人にまとまって消えた人は、同じアドレスを使い�
   assert.deepEqual(r.rows(LEFT), []);
   assert.deepEqual(r.rows(`SELECT "id", "email" FROM "user" ORDER BY 1`), [
     "まとめた先の会員 g2@example.jp",
+    "まとめた先の会員 2 e2@example.jp",
     "使い始めた会員 g@example.jp",
+    "使い始めた会員 2 e@example.jp",
   ]);
   assert.deepEqual(r.rows(`SELECT "customerId" FROM "booking" ORDER BY "startAt"`), [
     "会員の行にまとめた人",
     "アドレスを消してまとめた人",
   ]);
+  assert.deepEqual(r.rows(`SELECT "customerId" FROM "eventEntry"`), ["会員の行にまとめた、申し込みだけの人"]);
   // アドレスを外すのは、会員にまとまるときだけ
   assert.deepEqual(
     r.rows(`SELECT "id", "email" FROM "customer" WHERE "userId" IS NULL ORDER BY 1`),
-    ["会員の行にまとめた人 null", "アドレスを消してまとめた人 w@example.jp", "残る人 k@example.jp"].sort(),
+    [
+      "会員の行にまとめた人 null",
+      "会員の行にまとめた、申し込みだけの人 null",
+      "アドレスを消してまとめた人 w@example.jp",
+      "残る人 k@example.jp",
+    ].sort(),
   );
 });
 
