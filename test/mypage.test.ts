@@ -688,7 +688,7 @@ test("退会の途中で失敗したら、何も変わらず、やり直せる",
   );
 });
 
-// ---------- 予約が残っている会員の退会（docs/rules.md「退会」。画面に出すものは test/reservation-screens.test.ts も） ----------
+// ---------- 予約が残っている会員の退会（docs/data-retention.md「退会」。画面に出すものは test/reservation-screens.test.ts も） ----------
 
 const LEAVE = "/account/delete";
 /** 水曜の 14:30 に、施設「うみ」に予約できる会員 u1 がログインしたところ。reserve は、会員のアドレスで、金曜の予約を入れる */
@@ -1137,7 +1137,7 @@ test("退会の案内: ログインしていなくても開け、サービスの
     /「すべて取り消して退会する」/,
   ])
     assert.match(plain(page.text), part);
-  // docs/rules.md「退会」の「消すもの」
+  // docs/data-retention.md「退会」の「消すもの」
   for (const part of [
     /メールアドレス・ユーザーネーム・お名前とその読み・電話番号・お住まいの地域・アイコン/,
     /ログイン方法、ログイン中の端末の記録/,

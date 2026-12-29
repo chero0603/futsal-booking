@@ -1,4 +1,4 @@
-// LINE の解除と退会の前に、LINE の画面を通って、LINE に出した許可を取り消す（docs/rules.md「退会」）。解除（src/features/link）と退会
+// LINE の解除と退会の前に、LINE の画面を通って、LINE に出した許可を取り消す（docs/data-retention.md「退会」）。解除（src/features/link）と退会
 // （src/features/account）の画面で使う。取り消しそのものは src/infra/line-revocation.ts
 import {
   linePermission,
