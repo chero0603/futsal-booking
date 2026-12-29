@@ -308,6 +308,9 @@ test("本文の https の URL とメールアドレスだけを、リンクに�
     ["https://service.jp/a_(b)です。", ["https://service.jp/a_(b)"]],
     ["連絡先はinfo+a.b@mail.service.co.jpです。", ["info+a.b@mail.service.co.jp"]],
     ["info@service.jp. (info@service.jp)", ["info@service.jp", "info@service.jp"]],
+    // 続きの文字まで宛先かもしれないので、別の宛先になる途中までのリンクにはしない
+    ["info@service.co.jp-1 info@service.co.jp_a info@service.co.jp2 info@mail.service.jp-x です。", []],
+    ["info@service.co.jp.1 a&info@service.co.jp です。", []],
     ["http://service.jp/ です。", []],
     ["http://service.jp/?to=https://service.jp/&m=info@service.jp です。", []],
     ["javascript:alert(1) javascript://service.jp/%0aalert(1) data:text/html,x ftp://service.jp です。", []],
