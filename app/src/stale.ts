@@ -294,10 +294,11 @@ export function keepFresh(tab: Tab, { isSeen, reload, discard, restart, hide, ..
       met(tab, { ...page, isLoggingIn: null });
       hearOthers();
       // いまの人の画面と、だれのものでもない画面は残し、戻る先だけを隠す。前の人の画面が、後から届いたのなら、読み終わるのを待たずに見せない。
-      // 捨てて開き直すのは、読み終わって、開き直すアドレスが分かってから（arrived）。送った結果の画面は、送る前の画面を開き直すので、すぐに捨てる
+      // 捨てて開き直すのは、読み終わって、開き直すアドレスが分かってから（arrived）。送った結果の画面は、送る前の画面を開き直すので、すぐに捨てる。
+      // もう読み直しているなら、続けてその画面を待つ
       if (!who.length || isUser(who)) cover(isClean(tab) ? null : "back");
       else if (isAnswer) guard(isRefused);
-      else cover("page");
+      else cover("page", tab.coveredAt);
       // 前の人が送ったものを、いまの人が終えたことにしない
       return isRefused || (who.length && !isSame(ownerOf(who), user.who)) ? null : sending;
     },

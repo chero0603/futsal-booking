@@ -763,12 +763,18 @@ test("前の人の画面が戻る履歴に残っているタブを、ログイ�
   mypage.pass(B);
   mypage.type();
   mypage.pass(B);
+  const asked = later();
   for (let n = 0; n < 2; n++) {
     await booked.show(NOBODY, LOGIN);
     assert.deepEqual([mypage.did, mypage.hidden()], [["reload"], "page"]);
   }
   // 読み直す前の画面が、いま読み終わっても同じ
   await mypage.finish(B, OTHER, mypage.tab.startedAt);
+  assert.deepEqual([mypage.did, mypage.hidden()], [["reload"], "page"]);
+  // 読み直す前に求めた画面が、後から届いて、そこに打っても同じ（見せると、打ったものが、読み直した画面が出たときに消える）
+  mypage.pass(B, asked);
+  mypage.type();
+  await mypage.finish(B, OTHER, asked);
   assert.deepEqual([mypage.did, mypage.hidden()], [["reload"], "page"]);
 });
 
