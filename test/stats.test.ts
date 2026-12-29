@@ -13,6 +13,7 @@ import {
   gridOf,
   type HourCount,
   isPeriod,
+  nextDays,
   nextWeekly,
   PERIODS,
   type Preset,
@@ -452,6 +453,8 @@ test("いちばん空いていても、次のその曜日の日に、どの面�
   assert.match(to([use("A", 0, 24)], [A, B]), /date=2026-12-28&start=720/, "ほかの面が空いている");
   assert.match(to([use("A", 0, 24, "2026-12-27"), use("A", 0, 24, "2026-12-29")]), /date=2026-12-28/, "前と次の日");
   assert.equal(to([use("A", 0, 24), use("A", 19, 21, "2026-12-25")]), "/schedule", "どこも空いていない");
+  // 12 時からしか貸していない B が空いていても、ふさがっている A の 10〜12 時は使えない
+  assert.match(to([use("A", 10, 14), use("B", 12, 14)], [A, court(12, 23, undefined, "B")]), /date=2026-12-25/);
   // つなげて貸すコートだけを貸していても、その面のどちらかが空いていればよい
   const joined = [
     { ...A, rates: [] },
@@ -460,6 +463,12 @@ test("いちばん空いていても、次のその曜日の日に、どの面�
   ];
   assert.match(to([use("A", 0, 24)], joined), /date=2026-12-28/);
   assert.match(to([use("A", 0, 24), use("B", 0, 24)], joined), /date=2026-12-25/);
+});
+
+test("ふさがりを読むのは、日本の、明日の 0 時から 7 日分", () => {
+  const next = { startAt: timeOf("2026-12-24", 0), endAt: timeOf("2026-12-31", 0) };
+  assert.deepEqual(nextDays(NOW), next);
+  assert.deepEqual([nextDays(at(TODAY, 0, 0)), nextDays(at(TODAY, 23, 59))], [next, next]);
 });
 
 test("日付は、明日からの 7 日のうちの、その曜日。今日と同じ曜日なら、1 週間後", () => {

@@ -240,18 +240,14 @@ export const nextDays = (now: Date) => {
   return { startAt: timeOf(tomorrow, 0), endAt: timeOf(addDays(tomorrow, 7), 0) };
 };
 /** その日の面（1 面のコート）ごとの、貸している時間と、ふさがっている時間。つなげて貸すコートの時間にも、面だけで使える */
-const surfacesOn = ({ courts, uses }: Room, date: string) =>
+const surfacesOn = (courts: Lent[], usesOf: Map<string, CourtUse[]>, date: string) =>
   courts
     .filter(({ parts }) => !parts)
     .map((surface) => ({
       lent: courts
         .filter(({ id, parts }) => id === surface.id || parts?.includes(surface.id))
         .flatMap(({ rates }) => lentHours(rates, date)),
-      busy: busyOn(
-        surface,
-        date,
-        uses.filter(({ courtId }) => courtId === surface.id),
-      ),
+      busy: busyOn(surface, date, usesOf.get(surface.id) ?? []),
     }));
 /** 明日からの 7 日のうち、その曜日の日 */
 const nextOf = (day: number, now: Date) => {
@@ -264,12 +260,12 @@ const nextOf = (day: number, now: Date) => {
  * 所は除く（押した先で、選べない時刻になるか、作れないため）。空いている順に並べてから、使えるかを、要る日だけ調べる（週のまとめは、1 分ごとの
  * 処理の CPU（1 回 10 ms まで）で数えるため）
  */
-function emptiestSlot(hours: HourCount[], room: Room, now: Date) {
-  const surfaces = new Map<string, ReturnType<typeof surfacesOn>>();
+function emptiestSlot(hours: HourCount[], { courts, uses }: Room, now: Date) {
+  const usesOf = Map.groupBy(uses, ({ courtId }) => courtId);
+  const surfaces: Record<string, ReturnType<typeof surfacesOn>> = {};
   const canHold = ({ date, ...slot }: { date: string; start: number; end: number }) => {
-    const found = surfaces.get(date) ?? surfacesOn(room, date);
-    surfaces.set(date, found);
-    return found.some(
+    surfaces[date] ??= surfacesOn(courts, usesOf, date);
+    return surfaces[date].some(
       ({ lent, busy }) => lent.some((time) => time.start <= slot.start && slot.end <= time.end) && !meets(busy, slot),
     );
   };
