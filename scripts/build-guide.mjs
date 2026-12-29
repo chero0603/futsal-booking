@@ -4,6 +4,7 @@ import { domainToUnicode, domainToASCII } from "node:url";
 import { join } from "node:path";
 import { html } from "hono/html";
 import { z } from "zod";
+import { linkify, renderText } from "./guide-text.mjs";
 
 const text = z.string().trim().min(1);
 const schema = z.strictObject({
@@ -46,7 +47,22 @@ function publicOrigin(value) {
   return "https://" + host;
 }
 
+/** 空欄の印（【 】）が残った項目と、その印 */
+function blanks({ approved: _approved, status, ...texts }) {
+  const names = { name: "サービスの名前", updated: "更新日時", impact: "影響", next: "次回更新予定", ...titles };
+  const fields = [
+    ...Object.entries(texts).map(([key, value]) => [key, names[key], value]),
+    ...Object.entries(status).map(([key, value]) => [`status.${key}`, `${titles.status}の${names[key]}`, value]),
+  ];
+  return fields.flatMap(([key, name, value]) => {
+    const marks = [...new Set(value.match(/【[^【】\n]*】?|】/g))];
+    return marks.length ? [`${key}（${name}）: ${marks.join(" ")}`] : [];
+  });
+}
+
 function releaseOrigin(content, authUrl, guideUrl) {
+  const left = blanks(content);
+  if (left.length) throw new Error(["原稿に空欄の印（【 】）が残っています", ...left, ""].join("\n"));
   if (!content.approved) throw new Error("承認前の原稿は公開できません");
   const sample = schema.parse(JSON.parse(readFileSync("guide/example.json", "utf8")));
   const fields = ({ terms, privacy, support, faq, status }) => [
@@ -92,11 +108,11 @@ export async function buildGuide(source, dir, preview, authUrl, guideUrl) {
     const body =
       key === "status"
         ? html`<dl>
-      <dt>更新日時</dt><dd>${updated}</dd>
-      <dt>影響</dt><dd>${impact}</dd>
-      <dt>次回更新予定</dt><dd>${next}</dd>
+      <dt>更新日時</dt><dd>${linkify(updated)}</dd>
+      <dt>影響</dt><dd>${linkify(impact)}</dd>
+      <dt>次回更新予定</dt><dd>${linkify(next)}</dd>
     </dl>`
-        : html`<p>${content[key]}</p>`;
+        : renderText(content[key]);
     const page = await html`<!doctype html>
 <html lang="ja">
 <head>
