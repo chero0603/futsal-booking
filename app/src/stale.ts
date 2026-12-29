@@ -6,17 +6,23 @@ export type Change = { at: number; isLeaving: boolean };
 /** 画面を使っている人の印（src/http/opened-by.ts の appMarks）。空なら、だれも本人を確かめていない */
 type Who = readonly string[];
 /**
- * 前の人 before が、いまの人 now と同じか。会員は、会員の印で比べる（アドレスを変えた後に、ほかの人が、前のアドレスで会員になることがある）。
- * 登録なしの人は、アドレスの印で比べる（会員になっても、同じ人）
+ * 画面がだれのものかの印。会員の画面は、会員の印（アドレスを変えた後に、ほかの人が、前のアドレスで会員になることがある）。登録なしの人の画面は、
+ * アドレスの印（会員になっても、同じ人）。空なら、だれのものでもない
  */
-const isSame = ([before]: Who, now: Who) => before !== undefined && now.includes(before);
-/** 印の無い画面（デプロイの前から開いていた）の人と、戻る履歴に 2 人の画面があるとき。印のあるどの人とも違うとみなす */
+type Owner = readonly string[];
+const ownerOf = (who: Who): Owner => who.slice(0, 1);
+/** 画面が、いまの人 now のものか */
+const isSame = (owner: Owner, now: Who) => owner.some((mark) => now.includes(mark));
+/** 印の無い画面（デプロイの前から開いていた）の人。印のあるどの人とも違うとみなす */
 const UNKNOWN: Who = ["?"];
-/** いま使っている人と、それが分かった画面を、サーバーに求めた時刻 */
-let user: { who: Who; at: number } = { who: [], at: 0 };
+/**
+ * 最後に本人を確かめた人（who）と、いまも使っているか（isIn。ログインか、登録なしの確認が切れていれば false）。metAt と at は、それぞれが
+ * 分かった画面を、サーバーに求めた時刻
+ */
+const user: { who: Who; metAt: number; isIn: boolean; at: number } = { who: [], metAt: 0, isIn: false, at: 0 };
 
-/** 開いた画面。who は、印の無い画面なら null。isLoggingIn は、ログインの途中の画面か */
-type Shown = { startedAt: number; who: Who | null; isLoggingIn: boolean };
+/** 出た画面。who は、印の無い画面なら null。isLoggingIn は、ログインの途中の画面か（読み終わるまでは分からないので null） */
+type Shown = { startedAt: number; who: Who | null; isLoggingIn: boolean | null };
 
 /** 開いてあるタブ */
 export type Tab = {
@@ -35,13 +41,13 @@ export type Tab = {
   going: { at: number; from: number } | null;
   /** 欄に打った回数と、ほかの画面へ進もうとした回数の合計 */
   uses: number;
-  /** 出ている画面の人と、それがログインの途中の画面か */
-  who: Who;
-  isLoggingIn: boolean;
+  /** 出ている画面の人と、それがログインの途中の画面か（Shown と同じ） */
+  who: Owner;
+  isLoggingIn: boolean | null;
   /** 最後に送ったときに、出ていた画面の人 */
-  sentBy: Who;
-  /** 出ている画面と戻る履歴に残っている、本人を確かめた人 */
-  owner: Who;
+  sentBy: Owner;
+  /** 出ている画面と戻る履歴に残っている、本人を確かめた人たち。戻る履歴ごと捨てるまで、減らさない */
+  owners: readonly Owner[];
   /** 前の人の画面を隠して読み直した時刻。それより後に求めた画面が出たら、隠すのをやめる */
   coveredAt: number;
 };
@@ -58,7 +64,7 @@ const EMPTY = {
   who: [],
   isLoggingIn: false,
   sentBy: [],
-  owner: [],
+  owners: [],
   coveredAt: 0,
 } as const;
 export const emptied = (tab: Tab) => Object.assign(tab, EMPTY);
@@ -170,13 +176,32 @@ type View = {
   hide: (hidden: Hidden) => void;
 };
 
-/** startedAt に求めた画面で、いま使っている人が分かった。返すのは、いちばん新しい画面か */
-function met(who: Who, startedAt: number) {
-  // 前に求めた画面が、後から届いた。スマホの時計が戻ると、どちらが先か比べられないので、後から届いた方にする
-  if (startedAt < user.at && user.at <= Date.now()) return false;
-  user = { who, at: startedAt };
-  return true;
+/**
+ * now の人が本人を確かめた後の、owner の印。登録なしで使い始めた人が会員になったら、会員の印でも、その人の画面と分かるようにする（後でアドレスを
+ * 変えると、アドレスの印では分からなくなる）。変える前のアドレスの印は、除く（ほかの人が使うことがある）
+ */
+const learned = (owner: Owner, now: Who): Owner =>
+  isSame(owner, now) ? [...new Set([...ownerOf(now), ...owner.filter((mark) => now.includes(mark))])] : owner;
+/** タブに画面が出た。それまでに分かった画面よりも、後に求めたものなら、使っている人が分かる */
+function met(tab: Tab, { who: marks, startedAt, isLoggingIn }: Shown) {
+  const who = marks ?? UNKNOWN;
+  // 前に求めた画面が、後から届くことがある。スマホの時計が戻ると、どちらが先か比べられないので、後から届いた方にする
+  const isNews = (at: number) => startedAt >= at || at > Date.now();
+  if (who.length && isNews(user.metAt)) Object.assign(user, { who, metAt: startedAt });
+  if (isNews(user.at)) Object.assign(user, { isIn: who.length > 0, at: startedAt });
+  const owner = learned(ownerOf(who), user.who);
+  for (const t of tabs.keys()) {
+    Object.assign(t, { who: learned(t.who, user.who), owners: t.owners.map((o) => learned(o, user.who)) });
+  }
+  const isListed = !who.length || tab.owners.some((o) => String(o) === String(owner));
+  Object.assign(tab, { who: owner, isLoggingIn, owners: isListed ? tab.owners : [...tab.owners, owner] });
 }
+/** who が、いま使っている人か */
+const isUser = (who: Who) => user.isIn && isSame(ownerOf(who), user.who);
+/** 最後に本人を確かめた人のほかに、だれかの画面が、出ているか、戻る履歴に残っているか */
+const hasOther = ({ owners }: Tab) => owners.some((owner) => !isSame(owner, user.who));
+/** 出ている画面にも戻る履歴にも、いま使っている人のほかに、だれの画面も残っていないか */
+const isClean = (tab: Tab) => !tab.owners.length || (user.isIn && !hasOther(tab));
 
 /**
  * タブの画面を、新しく保つ。見ていないタブは、次に開いたときに読み直す。本人でなくなったときだけは、見ていないタブも、サーバーに届くかに
@@ -199,25 +224,31 @@ export function keepFresh(tab: Tab, { isSeen, reload, discard, restart, hide, ..
    * いない（ログインか、登録なしの確認が切れた）間は、同じ人がログインし直すと、打ちかけの画面に戻れるように、残したまま隠す
    */
   const guard = (isOpening: boolean) => {
-    if (!tab.owner.length || isSame(tab.owner, user.who)) {
+    if (isClean(tab)) {
       cover(null);
       return false;
     }
-    if (user.who.length) drop(discard);
+    // だれもいなくなる前に別の人が使っていたら、その前の人の画面に、続ける人はいない
+    if (user.isIn || (tab.who.length && !isSame(tab.who, user.who))) drop(discard);
     else if (!tab.who.length) {
-      // このタブで、ログイン画面か、だれでも開ける画面に進んだ。だれでも開ける画面では、「戻る」を使えるように、履歴を新しくする
-      if (tab.isLoggingIn || tab.hasDraft) cover("back");
+      // このタブで、ログイン画面か、だれでも開ける画面に進んだ。だれでも開ける画面では、「戻る」を使えるように、読み終わったら、履歴を新しくする
+      if (tab.isLoggingIn !== false || tab.hasDraft) cover("back");
       else drop(restart);
     } else if (!isSeen()) cover("page");
-    // 見ている間に、ほかのタブで分かった。欄に打っているなら、いまの人の画面なので、次に開いたときにする
-    else if (isOpening || !(tab.isEditing || view.isSending())) {
+    // 見ている間に、ほかのタブで分かった。欄に打っているなら、いまの人の画面なので、次に開いたときにする。もう読み直しているなら、それを待つ
+    else if (isOpening || !(tab.coveredAt || tab.isEditing || view.isSending())) {
       if (!tab.hasDraft) drop(discard);
       else {
         cover("page", Date.now());
         reload();
       }
     }
+    // 続けている間も、その前に使った人の画面には戻さない
+    else if (hasOther(tab) && !tab.coveredAt) cover("back");
     return true;
+  };
+  const hearOthers = () => {
+    for (const [other, hear] of tabs) if (other !== tab) hear();
   };
   const refresh = async (isOpening: boolean) => {
     if (!tab.leftAt && guard(isOpening)) return;
@@ -252,25 +283,27 @@ export function keepFresh(tab: Tab, { isSeen, reload, discard, restart, hide, ..
     /**
      * 画面のスクリプトが動いた。画面が開いた知らせ（arrived）より先に届き、読み終わる前にほかの画面へ進んだときと、フォームを送った結果の画面
      * （isAnswer）では、これしか届かない。その画面も戻る履歴に残るので、だれのものかを覚える。前の画面と別の人なら、戻る先を隠し、どちらの人が
-     * 戻っても捨てる。使う人が替わったと分かったら、ほかのタブにも、読み終わるのを待たずに見直させる（待つと、その間に読み終わったタブが、
-     * 前の人の画面を残したまま、いまの人のものになる）。退会などを送ったのに、結果の画面が本人のままなら、断られて、何も終わっていない。返すのは、
+     * 戻っても捨てる。使う人が替わったか、だれもいなくなったと分かったら、ほかのタブにも、読み終わるのを待たずに見直させる（待つと、その間、
+     * 前の人の画面が見える）。退会などを送ったのに、結果の画面が本人のままなら、断られて、何も終わっていない。返すのは、
      * 送って、まだ済んでいないもの
      */
-    told: (page: { startedAt: number; who: Who; isAnswer: boolean }, sending: Change | null) => {
+    told: ({ isAnswer, ...page }: { startedAt: number; who: Who; isAnswer: boolean }, sending: Change | null) => {
       const { who } = page;
-      if (!who.length) return sending;
-      met(who, page.startedAt);
-      const isMixed = tab.owner.length > 0 && !isSame(tab.owner, who);
-      Object.assign(tab, { who, owner: isMixed ? UNKNOWN : who });
-      if (isMixed && isSeen() && !tab.coveredAt) cover("back");
-      for (const [other, hear] of tabs) if (other !== tab) hear();
-      return page.isAnswer && sending?.isLeaving && isSame(tab.sentBy, who) ? null : sending;
+      const isRefused = isAnswer && sending?.isLeaving === true && isSame(tab.sentBy, who);
+      met(tab, { ...page, isLoggingIn: null });
+      hearOthers();
+      // いまの人の画面と、だれのものでもない画面は残し、戻る先だけを隠す。前の人の画面が、後から届いたのなら、読み終わるのを待たずに見せない
+      if (who.length && !isUser(who)) guard(isRefused);
+      else cover(isClean(tab) ? null : "back");
+      // 捨てたタブに、送ったものの返事は、もう届かない
+      return isRefused || (who.length && !tab.owners.length) ? null : sending;
     },
     /**
      * 画面が開いた。sending は、その前に送って、まだ済んでいなかったもの。本人でなくなるものを送っても、断られて、本人のままのことがある
      * （退会）。本人のままと分かるのは、送った後に求めた画面だけ。待つ間に見送った読み直しは、もう一度決める
      */
-    arrived: async ({ startedAt, isLoggingIn, ...shown }: Shown, sending: Change | null) => {
+    arrived: async (shown: Shown, sending: Change | null) => {
+      const { startedAt } = shown;
       const isNew = tab.going !== null && startedAt > 0 && tab.going.from !== startedAt;
       if (isNew) tab.going = null;
       // 打っているかの知らせは、これより後に届くことがある（Android）
@@ -278,13 +311,12 @@ export function keepFresh(tab: Tab, { isSeen, reload, discard, restart, hide, ..
       const who = shown.who ?? UNKNOWN;
       const isKept = sending !== null && startedAt >= sending.at && shown.who !== null && isSame(tab.sentBy, who);
       const isLeaving = sending !== null && sending.isLeaving && !isKept;
-      // 「戻る」で、前に求めた画面がそのまま出たら（iPhone）、いまの人の画面かは、下の refresh で見る
-      const isMixed = met(who, startedAt) && who.length > 0 && tab.owner.length > 0 && !isSame(tab.owner, who);
-      Object.assign(tab, { who, isLoggingIn, owner: who.length ? who : tab.owner });
+      met(tab, shown);
       // 待つ間に「戻る」で、送る前に求めた画面がそのまま出たら（iPhone）、送った時刻にする
       if (sending) changed(tab, { at: Math.max(sending.at, startedAt), isLeaving });
-      else for (const hear of tabs.values()) hear();
-      if (isLeaving || isMixed) drop(restart);
+      else hearOthers();
+      // 「戻る」で、前の人の画面がそのまま出たら（iPhone）、下の refresh で捨てる
+      if (isLeaving || (isUser(who) && !isClean(tab))) drop(restart);
       else await refresh(false);
     },
   };
