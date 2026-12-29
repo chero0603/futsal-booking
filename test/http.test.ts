@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
 import { z } from "zod";
-import { startApp, worker } from "./app.ts";
+import { type App, ORIGIN, startApp, worker } from "./app.ts";
 import { fill } from "./booking.ts";
 import { DAILY, MAILING, runCron } from "./cron.ts";
 import { memoryD1 } from "./d1.ts";
@@ -38,6 +38,16 @@ import { choose, HERE } from "./search.ts";
 
 /** Workers の入口に届く要求 */
 const incoming = (url: string) => z.custom<Parameters<typeof worker.fetch>[0]>().parse(new Request(url));
+/** Workers の入口に渡る環境変数（APP_NAME が空だと、設定の誤りになる） */
+const envOf = ({ bindings }: App, APP_NAME: string) => ({
+  DB: memoryD1().binding,
+  ICONS: bindings.ICONS,
+  IMAGES: bindings.IMAGES,
+  METRICS: bindings.METRICS,
+  APP_NAME,
+  BASE_URL: ORIGIN,
+  BETTER_AUTH_SECRET: "x".repeat(32),
+});
 
 const BASE =
   "default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self' https://access.line.me https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'";
@@ -253,6 +263,30 @@ test("自前のスクリプトと CSS を、種類とキャッシュの期限を
     });
   }
   assert.match((await tab.get("/assets/app.css")).text, /\.btn/);
+});
+
+test("LINE・Google のロゴは、各社が配っている画像を、1 バイトも変えずに配信する（src/http/logos/README.md）", async (t) => {
+  const app = startApp(t);
+  const readme = readFileSync(new URL("../src/http/logos/README.md", import.meta.url), "utf8");
+  for (const [name, hash] of [
+    ["line.png", "176c0751f3403e1ed5b496e86100d533749af461dc0499ba8f3bf7d308c652bc"],
+    ["google.png", "2bc2ae8e4c67de66d74bf1deed12cd8f22981270266a487576b671b0b4df361c"],
+  ] as const) {
+    const res = await worker.fetch(incoming(`${ORIGIN}/assets/${name}`), envOf(app, "会員"), app.context);
+    assert.equal(res.status, 200, name);
+    assert.equal(
+      createHash("sha256")
+        .update(await res.bytes())
+        .digest("hex"),
+      hash,
+      name,
+    );
+    assert.ok(readme.includes(`| \`${name}\` |`) && readme.includes(hash), `${name} の出どころ`);
+    assert.deepEqual(headersOf(res, ["content-type", "cache-control"]), {
+      "content-type": "image/png",
+      "cache-control": "public, max-age=3600",
+    });
+  }
 });
 
 test("ほかのサイトからのフォームの送信は 403 にし、やり直し方を伝える", async (t) => {
@@ -649,17 +683,8 @@ test("回数制限は、Cloudflare が付けた送り元の IP アドレスご�
 
 test("入口: 環境変数が足りなければ、設定エラーだけをログに出し、守りのヘッダーを付けて 500 を返す", async (t) => {
   const errors = t.mock.method(console, "error", () => {});
-  const { binding } = memoryD1();
   const app = startApp(t);
-  const env = {
-    DB: binding,
-    ICONS: app.bindings.ICONS,
-    IMAGES: app.bindings.IMAGES,
-    METRICS: app.bindings.METRICS,
-    APP_NAME: "",
-    BASE_URL: "http://localhost:8787",
-    BETTER_AUTH_SECRET: "x".repeat(32),
-  };
+  const env = envOf(app, "");
   const res = await worker.fetch(incoming("http://localhost:8787/login"), env, app.context);
   assert.equal(res.status, 500);
   assert.equal(await res.text(), "エラーが発生しました。時間をおいて、もう一度お試しください。");

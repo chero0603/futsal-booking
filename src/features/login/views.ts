@@ -1,8 +1,9 @@
 import { html } from "hono/html";
 import { CODE_LENGTH, type FieldError, FIELDS } from "../../http/fields.ts";
 import { errorSummary, textField } from "../../http/views/fields.ts";
-import { alert, type Html, passkeyButton, postButton } from "../../http/views/layout.ts";
+import { alert, type Html, passkeyButton } from "../../http/views/layout.ts";
 import { turnstileWidget } from "../../http/views/pages.ts";
+import { socialButton } from "../../http/views/social.ts";
 
 type LoginView = {
   /** アプリの中で開いているか。アプリでは、メールアドレスだけでログインする（docs/rules.md「アプリでのログイン」） */
@@ -50,8 +51,8 @@ const noMethod = html`<p class="alert error">ログイン方法が設定され�
 const otherMethods = (v: LoginView) => html`
 ${v.email ? html`<p class="or">${v.guestOk ? "会員の方は、次の方法でも" : "または"}</p>` : ""}
 <div class="stack">
-${v.line ? postButton(`/login/line${v.query}`, "LINEでログイン", "btn btn-line") : ""}
-${v.google ? postButton(`/login/google${v.query}`, "Googleでログイン", "btn btn-google") : ""}
+${v.line ? socialButton("line", `/login/line${v.query}`) : ""}
+${v.google ? socialButton("google", `/login/google${v.query}`) : ""}
 ${passkeyButton("login", v.next, "顔・指紋でログイン")}
 ${!v.line && !v.google && !v.email ? noMethod : ""}
 </div>`;
