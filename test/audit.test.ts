@@ -10,6 +10,7 @@ import {
   AUDIT_ACTIONS,
   AUDIT_LOG_DAYS,
   type AuditAction,
+  FORGET_LIMIT,
   isTargetType,
   MEMBER_HISTORY_SIZE,
   shownActor,
@@ -19,6 +20,10 @@ import {
 
 test("記録は 1 年（365 日）残す", () => {
   assert.equal(AUDIT_LOG_DAYS, 365);
+});
+
+test("もういない人の番号を、1 日に消すのは、種類ごとに 2,000 件まで（残りは次の日。test/audit-member.test.ts）", () => {
+  assert.equal(FORGET_LIMIT, 2000);
 });
 
 test("マイページの最近の操作は 20 件出す", () => {

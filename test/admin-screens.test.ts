@@ -417,6 +417,31 @@ test("操作の記録: 操作した人の種類と端末名を出し、種類と
   assert.match(detail, /href="\/admin\/log\?user=m1"/, "会員の画面から、その会員の記録へ進める");
 });
 
+test("操作の記録: 番号を消した記録は、操作した人も対象も、種類だけを出し、リンクにしない", async (t) => {
+  const { app, tab } = await signedInAdmin(t);
+  addLog(app, 1, "admin", "boss", "member.suspend", "");
+  addLog(app, 2, "member", "", "account.sign_in", "");
+  addLog(app, 3, "staff", "s9", "customer.change", "");
+  app.db.exec(`UPDATE "auditLog" SET "targetType" = 'customer' WHERE "action" = 'customer.change'`);
+  const { text } = await tab.get("/admin/log");
+  const listed = [...text.matchAll(/<li><div>(.*?)<\/div><\/li>/gs)].map(([, row = ""]) => row);
+  assert.deepEqual(
+    listed.map((row) =>
+      row
+        .replaceAll(/<[^>]*>/g, " ")
+        .replaceAll(/\s+/g, " ")
+        .trim()
+        .replace(/ \d{4}年\d+月\d+日 [\d:]+/, ""),
+    ),
+    [
+      "会員の利用を停止 管理者 boss@example.jp iPhone・Safari 対象: 会員",
+      "ログイン 会員 iPhone・Safari 対象: 会員",
+      "お客さんの情報を変更 スタッフ s9 iPhone・Safari 対象: お客さん",
+    ],
+  );
+  assert.doesNotMatch(listed.join(""), /<a /);
+});
+
 test("操作の記録: 台帳の操作には、対象のコートと時間や、前と後の金額を「内容」に出す", async (t) => {
   const { app, tab } = await signedInAdmin(t);
   addLog(app, 1, "staff", "s1", "booking.change_price", "b1");

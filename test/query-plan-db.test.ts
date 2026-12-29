@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type CustomerFilter, narrowedBy } from "../src/domain/customer.ts";
 import { awayDays } from "../src/domain/stats-details.ts";
+import { cleanup } from "../src/infra/db/cleanup.ts";
 import { recordCourtDays } from "../src/infra/db/court-days.ts";
 import { mergedBy, type Twin } from "../src/domain/customer-merge.ts";
 import { booking, event, facilityDb, h, log, noMail, span, STAFF } from "./booking.ts";
@@ -449,4 +450,23 @@ test("週のまとめを受け取る人を選ぶときと、送信待ちに入�
   };
   // 開く 1・数える施設を決める 1・施設とコート 2・集計 4・入れる 2・やめる 1・受け取る 1
   assert.deepEqual([await statements(1), await statements(20)], [12, 12]);
+});
+
+test("もういない人の番号を、操作の記録から消すときは、番号のある、会員とお客さんの記録だけを、そのための索引で読む", async () => {
+  const { binding, planOf } = await opened();
+  const plan = await planOf(() => cleanup(binding));
+  assert.deepEqual(
+    plan.filter((step) => /USING INDEX auditLog_/.test(step)),
+    [
+      "SEARCH auditLog USING INDEX auditLog_createdAt_idx (createdAt<?)",
+      "SCAN auditLog USING INDEX auditLog_memberActor",
+      "SCAN auditLog USING INDEX auditLog_memberTarget",
+      "SCAN auditLog USING INDEX auditLog_customerTarget",
+    ],
+  );
+  // 記録を、端から端までは読まない。いるかどうかは、1 人ずつ番号で引く
+  assert.deepEqual(
+    plan.filter((step) => step === "SCAN auditLog"),
+    [],
+  );
 });
