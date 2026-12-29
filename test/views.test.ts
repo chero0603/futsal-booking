@@ -5,7 +5,7 @@ import { globSync, readFileSync } from "node:fs";
 import { dirname, posix } from "node:path";
 import { test } from "node:test";
 import { signedIn, type Tab } from "./flows.ts";
-import { plain } from "./ledger.ts";
+import { book, opened, plain } from "./ledger.ts";
 import { choose, hold, open } from "./search.ts";
 
 const views = globSync(["src/http/views/**/*.ts", "src/features/**/views.ts"]).map((f) => f.replaceAll("\\", "/"));
@@ -27,6 +27,18 @@ test("画面の組み立てのファイルは、HTML を作る道具・ほかの
   for (const file of views) assert.deepEqual(others(file, readFileSync(file, "utf8")), [], file);
   const text = `import {\n  getSession,\n} from "../../http/session.ts";\nexport { login } from "./routes.ts";\n`;
   assert.deepEqual(others("src/features/login/views.ts", text), ["../../http/session.ts", "./routes.ts"]);
+});
+
+test("画面は、文の中の日付・時刻の範囲・金額・人数を、途中で折らないように囲んで出す。入れた名前のエスケープと、読むときの文は変わらない", async (t) => {
+  const { tab } = await opened(t);
+  const path = await book(tab, { name: "<b>3人</b>" });
+  const shown = await tab.marked(path);
+  for (const whole of ["12月25日（金）", "19:00〜21:00", "16,000円", "50%"])
+    assert.ok(shown.includes(`<w-one>${whole}</w-one>`), whole);
+  assert.ok(shown.includes("<h2><w-run>&lt;b&gt;<w-one>3人</w-one>&lt;/b&gt; 様</w-run></h2>"));
+  const { text } = await tab.get(path);
+  assert.ok(text.includes("<h2>&lt;b&gt;3人&lt;/b&gt; 様</h2>"));
+  assert.doesNotMatch(text, /w-one|w-run/);
 });
 
 /** 共通のメニュー。いまの画面のものには * が付く */

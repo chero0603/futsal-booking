@@ -1,7 +1,7 @@
 // e2e の項目: 施設の設定（案内・予約の受け方・コートと料金・キャンセル料）と公開、お客さんが見る施設のページ。scripts/e2e.mjs が順に読む
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
-import { addFacility, openAs as openStaff, press } from "./facility.mjs";
+import { addFacility, fits, openAs as openStaff, press } from "./facility.mjs";
 import { B, db, one } from "./harness.mjs";
 import { Client, step, UA, unexpected } from "./helpers.mjs";
 
@@ -60,6 +60,13 @@ await step("代表者と管理者は、公開ページのアドレスと案内�
   db.prepare('UPDATE "facility" SET "slug" = NULL WHERE "tenantId" = ?').run("yamanote");
   await press(page, "保存する");
   await page.waitForURL(`${B + TOP}?done=saved`);
+  // スマホでは、電話番号の案内の番号も、途中で折れない
+  const size = page.viewportSize();
+  for (const width of [360, 390]) {
+    await page.setViewportSize({ width, height: 780 });
+    await fits(page);
+  }
+  await page.setViewportSize(size);
 
   const manager = await openAs(MANAGER);
   await manager.page.goto(B + TOP);

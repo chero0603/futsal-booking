@@ -638,7 +638,7 @@ test("貼り付けた表が空のときと、100 人を超えるときは、欄�
   assert.deepEqual(sums(chosen.text), { ...COUNTS, total: 100, fresh: 100, restored: 0, bad: 0 });
   const confirm = await checked(tab, `\n\n${list(100)}\n`);
   assert.deepEqual(sums(confirm.text), { ...COUNTS, total: 100, fresh: 100, restored: 0, bad: 0 });
-  assert.match(confirm.text, /data-people><summary>新しく入る人を見る（<b>100<\/b> 人）/);
+  assert.match(confirm.text, /data-people><summary>新しく入る人を見る<span class="keep">（<b>100<\/b> 人）/);
   await send(tab, confirm, "run", AGREED);
   assert.equal(rows(app, "customer").length, 100);
   // 画面を書き換えて 100 人を超えて送っても、入らない

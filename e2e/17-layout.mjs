@@ -3,11 +3,11 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
-import { B, db } from "./harness.mjs";
+import { B, db, log, resetThrottle } from "./harness.mjs";
 import { openAdmin, openPage, STILL, staffLogin } from "./browser.mjs";
 import { addEvent } from "./events.mjs";
-import { addFacility, fullDate, openCourts } from "./facility.mjs";
-import { Client, UA, step, unexpected } from "./helpers.mjs";
+import { addFacility, fits, folded, fullDate, openCourts } from "./facility.mjs";
+import { Client, codeOf, plantSignUp, UA, step, unexpected, waitMail } from "./helpers.mjs";
 
 const MEMBER = "layout-member@example.com";
 const STAFF = "layout-staff@example.com";
@@ -96,79 +96,83 @@ await step("会員とスタッフの画面の共通のメニューは、PC で�
   assert.deepEqual(unexpected(/status of 404/), []);
 });
 
-await step("読む画面は 560px、広い画面は 1,560px までで、どの幅でも横にはみ出さない", async () => {
-  const read = 560;
-  const wide = 1560;
-  const screens = [
-    {
-      page: await pageAs(undefined),
-      paths: [
-        "/login",
-        "/help/recovery",
-        "/help/delete-account",
-        "/staff/login",
-        "/admin/login",
-        "/none",
-        "/days",
-        "/court",
-        "/place",
-      ],
-      most: read,
-    },
-    {
-      page: await pageAs(member),
-      paths: ["/mypage", "/mypage?edit=customer", "/email/change", "/passkeys/add", "/reservations"],
-      most: read,
-    },
-    {
-      page: await pageAs(staff),
-      paths: [
-        "/staff/account",
-        "/staff/passkey",
-        "/staff/t/layout/settings/staff",
-        "/staff/t/layout/log",
-        "/staff/t/layout/stats/mail",
-        "/staff/t/layout/customers/new",
-        "/staff/t/layout/more",
-        "/staff/t/layout/help",
-      ],
-      most: read,
-    },
-    {
-      page: await pageAs(staff),
-      paths: ["/staff/t/layout", "/staff/t/layout/customers", "/staff/t/layout/stats"],
-      most: wide,
-    },
-    {
-      page: await pageAs(helper),
-      paths: ["", "/schedule", `/schedule?date=${day}&view=day`, "/events"].map((path) => `/staff/t/layout${path}`),
-      most: wide,
-    },
-    { page: await pageAs(helper), paths: [`/staff/t/layout/events/${EVENT}`], most: read },
-    { page: await pageAs(undefined), paths: ["/", "/?type=school", `/court?date=${day}`], most: wide },
-    {
-      page: admin.page,
-      paths: ["/admin", "/admin/tenants", "/admin/tenants/layout", "/admin/members/layoutMember01"],
-      most: read,
-    },
-    { page: admin.page, paths: ["/admin/log"], most: wide },
-  ];
-  for (const { page, paths, most } of screens)
-    for (const path of paths) {
-      await page.goto(B + path);
-      for (const width of [360, 720, 1240, 1920]) {
-        await sized(page, width);
-        const { content, main } = await page.evaluate(() => ({
-          content: document.documentElement.scrollWidth,
-          main: document.querySelector("main").getBoundingClientRect().width,
-        }));
-        assert.ok(content <= width, `${path} は幅 ${width} で ${content} まではみ出す`);
-        assert.equal(main, Math.min(width, most), `${path} の幅 ${width}`);
+await step(
+  "読む画面は 560px、広い画面は 1,560px までで、どの幅でも横にはみ出さず、日付や人数も途中で折れない",
+  async () => {
+    const read = 560;
+    const wide = 1560;
+    const screens = [
+      {
+        page: await pageAs(undefined),
+        paths: [
+          "/login",
+          "/help/recovery",
+          "/help/delete-account",
+          "/staff/login",
+          "/admin/login",
+          "/none",
+          "/days",
+          "/court",
+          "/place",
+        ],
+        most: read,
+      },
+      {
+        page: await pageAs(member),
+        paths: ["/mypage", "/mypage?edit=customer", "/email/change", "/passkeys/add", "/reservations"],
+        most: read,
+      },
+      {
+        page: await pageAs(staff),
+        paths: [
+          "/staff/account",
+          "/staff/passkey",
+          "/staff/t/layout/settings/staff",
+          "/staff/t/layout/log",
+          "/staff/t/layout/stats/mail",
+          "/staff/t/layout/customers/new",
+          "/staff/t/layout/more",
+          "/staff/t/layout/help",
+        ],
+        most: read,
+      },
+      {
+        page: await pageAs(staff),
+        paths: ["/staff/t/layout", "/staff/t/layout/customers", "/staff/t/layout/stats"],
+        most: wide,
+      },
+      {
+        page: await pageAs(helper),
+        paths: ["", "/schedule", `/schedule?date=${day}&view=day`, "/events"].map((path) => `/staff/t/layout${path}`),
+        most: wide,
+      },
+      { page: await pageAs(helper), paths: [`/staff/t/layout/events/${EVENT}`], most: read },
+      { page: await pageAs(undefined), paths: ["/", "/?type=school", `/court?date=${day}`], most: wide },
+      {
+        page: admin.page,
+        paths: ["/admin", "/admin/tenants", "/admin/tenants/layout", "/admin/members/layoutMember01"],
+        most: read,
+      },
+      { page: admin.page, paths: ["/admin/log"], most: wide },
+    ];
+    for (const { page, paths, most } of screens)
+      for (const path of paths) {
+        await page.goto(B + path);
+        for (const width of [360, 720, 1240, 1920]) {
+          await sized(page, width);
+          const { content, main } = await page.evaluate(() => ({
+            content: document.documentElement.scrollWidth,
+            main: document.querySelector("main").getBoundingClientRect().width,
+          }));
+          assert.ok(content <= width, `${path} は幅 ${width} で ${content} まではみ出す`);
+          assert.equal(main, Math.min(width, most), `${path} の幅 ${width}`);
+          assert.deepEqual(await folded(page), [], `${path} は幅 ${width} で、日付や人数が途中で折れる`);
+        }
       }
-    }
-  // 無い画面
-  assert.deepEqual(unexpected(/status of 404/), []);
-});
+    // 無い画面
+    assert.deepEqual(unexpected(/status of 404/), []);
+  },
+);
 
 await step("スタッフのメニューと、「今日」・「その他」・「使い方」は、幅 320px でも、はみ出さない", async () => {
   for (const [client, labels] of [
@@ -197,6 +201,35 @@ await step("スタッフのメニューと、「今日」・「その他」・�
     }
     await page.context().close();
   }
+});
+
+await step("会員登録の確認コードの画面と、コードを間違えた画面は、案内の時間や回数が途中で折れない", async () => {
+  const newcomer = new Client(UA.iphone);
+  plantSignUp(newcomer, { username: "ふゆみ", account: { providerId: "line", accountId: "U-layout" } });
+  resetThrottle();
+  const page = await pageAs(newcomer);
+  await page.goto(`${B}/signup`);
+  const email = "layout-newcomer-code@example.com";
+  const mark = log.length;
+  await page.fill("#email", email);
+  await page.click("text=確認コードを送る");
+  await page.waitForURL(`${B}/signup/verify`);
+  /** スマホの幅ごとに見る */
+  const fitsPhones = async () => {
+    for (const width of [320, 360, 390, 430]) {
+      await sized(page, width);
+      await fits(page);
+    }
+  };
+  await fitsPhones();
+  // 違うコードが、届いたコードと偶然に同じにならないようにする
+  const code = codeOf(await waitMail((m) => m.to === email, mark));
+  await page.fill("#otp", code === "000000" ? "111111" : "000000");
+  await page.click("text=確認する");
+  await page.locator("#otp-error").waitFor();
+  await fitsPhones();
+  await page.context().close();
+  assert.deepEqual(unexpected(/status of 400/), []);
 });
 
 await step("スタッフの一覧は、PC では 1 人 1 行で、項目が枠の中に重ならずに並ぶ", async () => {

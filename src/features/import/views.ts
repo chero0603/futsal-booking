@@ -59,7 +59,7 @@ const progress = ({ again, words: { unit, one } }: Links, run?: string) => html`
 <div class="alert error" role="alert" data-stop hidden>
 <p data-why="offline">通信が切れたか、混み合っていて、途中で止まりました。電波の良い所で、「続ける」を押してください。</p>
 <p data-why="stale">ログインから 10 分を過ぎたので、途中で止まりました。先に<a href="${again}" target="_blank">本人の確認をして（新しいタブで開きます）</a>、この画面に戻り、「続ける」を押してください。</p>
-${run ? html`<p data-why="refused"></p><p data-entered hidden>ここまでに、<span data-least>少なくとも </span><b></b> ${unit}が入りました。続けても、同じ${one}が 2 回入ることはありません。やめるときは、入った${one}を取り消せます。<br>${runLink(run)}</p>` : ""}
+${run ? html`<p data-why="refused"></p><p data-entered hidden>ここまでに、<span data-least>少なくとも </span><span class="keep"><b></b> ${unit}</span>が入りました。続けても、同じ${one}が 2 回入ることはありません。やめるときは、入った${one}を取り消せます。<br>${runLink(run)}</p>` : ""}
 <button type="button" class="btn" data-resume>続ける</button>
 </div>`;
 
@@ -253,7 +253,7 @@ ${different.map(({ n, href }) => html`<p class="alert info">${n} 行目の${one}
 ${fixes.map(({ n, who, fields }) => groupField({ id: `row-${n}`, label: `${n} 行目　${who}`, content: fields }))}
 ${lists.map(({ id, label, texts }) =>
   texts.length
-    ? html`<details data-people${id && html`="${id}"`}><summary>${label}（<b>${texts.length}</b> ${unit}）</summary><ul class="rows">${texts.map((text) => html`<li>${text}</li>`)}</ul></details>`
+    ? html`<details data-people${id && html`="${id}"`}><summary>${label}<span class="keep">（<b>${texts.length}</b> ${unit}）</span></summary><ul class="rows">${texts.map((text) => html`<li>${text}</li>`)}</ul></details>`
     : "",
 )}
 </div>`;
@@ -277,9 +277,9 @@ export const partBody = (
 <h1>${v.done ? "取り込みました" : "この内容で取り込みますか"}</h1>
 ${v.done ? "" : alert("まだ登録していません。", "info")}
 ${progress(v, v.run.href)}
-<dl>${counts.map(({ label, id, count, isRare }) => html`<div ${isRare ? when(id) : ""}><dt>${label}</dt><dd><b data-sum="${id}">${count}</b> ${unit}</dd></div>`)}</dl>
+<dl>${counts.map(({ label, id, count, isRare }) => html`<div ${isRare ? when(id) : ""}><dt>${label}</dt><dd class="keep"><b data-sum="${id}">${count}</b> ${unit}</dd></div>`)}</dl>
 ${errorSummary([...v.part.fixes.flatMap(({ errors }) => errors), ...v.errors])}
-<p data-rest hidden>表には、この後に、あと <b></b> 行あります。${v.done ? "「続きを確かめる」を押してください。" : "この分が終わると、続けて確かめられます。"}</p>
+<p data-rest hidden>表には、この後に、あと <span class="keep"><b></b> 行</span>あります。${v.done ? "「続きを確かめる」を押してください。" : "この分が終わると、続けて確かめられます。"}</p>
 <p ${when("changed")}>前に取り込んだときと内容の違う${one}は、前の内容のままです。いまの内容で入れ直すときは、先に、<a href="${v.action}" target="_blank">「これまでの取り込み」（新しいタブで開きます）</a>から、前の取り込みを取り消してください。</p>
 <form method="post" action="${v.action}" class="stack" autocomplete="off" data-max="${v.max}" data-import>
 ${hidden("run", v.run.id)}

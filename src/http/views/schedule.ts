@@ -45,11 +45,14 @@ export const MARK_TEXT = { "○": "空きあり", "△": "残りわずか", "×"
 const GROUP = 4;
 const groupOf = (index: number) => Math.floor(index / GROUP) + 1;
 
-/** where は、日付とコート。空きは文だけでは何の空きか分からないので、読み上げに付ける */
+/**
+ * where は、日付とコート。空きは文だけでは何の空きか分からないので、読み上げに付ける。ほかの押せるマスの名前は、中の文と同じ。スマホでは、日付や人数を
+ * 折らないための見た目（css.ts の NARROW）が名前に空白を足すので、書いておく
+ */
 const cellView = (cell: Cell, where: string) => {
   const { at, kind, time, text, note, mine, event, href, current, span, court, copyOnly } = cell;
   const isFree = kind === "free";
-  const label = isFree ? html` aria-label="${where} ${time}、空き"` : "";
+  const name = isFree ? `${where} ${time}、空き` : [`${time}、`, text, note].filter(Boolean).join(" ");
   const content = html`${isFree && href ? "" : html`<span class="unseen">${time}、${isFree ? "空き" : ""}</span>`}${
     note === undefined ? text : html`<b>${text}</b><small>${note}</small>`
   }`;
@@ -57,7 +60,9 @@ const cellView = (cell: Cell, where: string) => {
     court ? html` data-court="${court}"` : ""
   }${copyOnly ? raw(" data-copy-only") : ""}`;
   return html`<li class="${event ? "event" : kind}${mine ? " mine" : ""} ${at}"${data}>${
-    href ? html`<a href="${href}"${label}${current ? raw(' aria-current="true"') : ""}>${content}</a>` : content
+    href
+      ? html`<a href="${href}" aria-label="${name}"${current ? raw(' aria-current="true"') : ""}>${content}</a>`
+      : content
   }</li>`;
 };
 
@@ -68,7 +73,7 @@ const dayView = ({ id, date, weekday, lines, below }: Day, courts: string[]) => 
   (
     { courtId, off, cells, frame },
     i,
-  ) => html`<div class="court g${groupOf(i)}" data-court="${courtId}"><h3 class="court-name">${courts[i]}</h3>
+  ) => html`<div class="court g${groupOf(i)}" data-court="${courtId}"><h3 class="court-name" aria-label="${courts[i]}">${courts[i]}</h3>
 <ul class="line">${
     off ? html`<li class="off">定休日</li>` : cells.map((cell) => cellView(cell, `${date}（${weekday}） ${courts[i]}`))
   }${frame ? html`<li class="frame ${frame}" aria-hidden="true"></li>` : ""}</ul></div>`,

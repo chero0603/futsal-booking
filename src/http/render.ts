@@ -6,6 +6,7 @@ import { inApp } from "./in-app.ts";
 import { appMarks, readerMark } from "./opened-by.ts";
 import { getSession } from "./session.ts";
 import { markForms, pageHtml, type Page } from "./views/layout.ts";
+import { keepWhole } from "./views/whole.ts";
 
 export const layout = async (page: Page) => pageHtml({ ...page, css: await assetUrl("app.css") });
 
@@ -73,7 +74,7 @@ export async function render(
       app: c.env.config.appName,
       frame: opts.frame ?? (await defaultFrame(c)),
       wide: opts.wide,
-      body: await markForms(body, () => readerMark(c)),
+      body: keepWhole(await markForms(body, () => readerMark(c))),
       scripts: await Promise.all(used.flatMap(({ files }) => files.map((file) => assetUrl(`${file}.js`)))),
       turnstile: opts.turnstile,
       who: app ? await appMarks(c) : undefined,

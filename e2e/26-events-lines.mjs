@@ -7,7 +7,7 @@ import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { WEEK } from "../src/domain/schedule.ts";
 import { openPage } from "./browser.mjs";
 import { addEntry, addEvent } from "./events.mjs";
-import { addFacility, fits, openAs, openCourts, PHONE } from "./facility.mjs";
+import { addFacility, fits, folded, openAs, openCourts, PHONE } from "./facility.mjs";
 import { B, db } from "./harness.mjs";
 import { Client, step, UA } from "./helpers.mjs";
 
@@ -118,35 +118,37 @@ db.prepare(
   `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "note") VALUES ('kobushi-closure', 'kobushi', 'kobushi-A', ?, ?, '点検')`,
 ).run(...at(holiday, 13, 15).map((time) => time.toISOString()));
 
+// ---------- 4 面の施設（スマホでは、表のマスが狭い）----------
+
+const YON_OWNER = "kobushi-yon-owner@example.com";
+addFacility("kobushi-yon", "こぶし四面", [{ email: YON_OWNER, role: "owner" }]);
+openCourts("kobushi-yon", ["A", "B", "C", "D"]);
+db.exec(`UPDATE "court" SET "name" = 'D（17:00〜22:00）' WHERE "id" = 'kobushi-yon-D'`);
+const YON = { type: "tournament", prices: { general: { visitor: 12000, member: 10000 } }, minimum: 4 };
+addEntry(
+  addEvent("kobushi-yon", "cup", at(tomorrow, 14, 18), { ...YON, title: "大会", courts: ["A"], capacity: 16 }),
+  10,
+);
+addEntry(
+  addEvent("kobushi-yon", "big", at(tomorrow, 14, 18), { ...YON, title: "大会", courts: ["B"], capacity: 999 }),
+  100,
+);
+addEvent("kobushi-yon", "time", at(tomorrow, 14, 18), {
+  ...YON,
+  title: "14:00〜18:00 1チーム12,000円",
+  courts: ["C"],
+  capacity: 16,
+});
+db.prepare(
+  `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "note") VALUES ('kobushi-yon-closure', 'kobushi-yon', 'kobushi-yon-D', ?, ?, '11月23日（月・祝）まで工事')`,
+).run(...at(tomorrow, 14, 20).map((time) => time.toISOString()));
+
 // ---------- 画面 ----------
 
 const browser = await (process.env.E2E_BROWSER === "webkit" ? webkit : chromium).launch();
-/** area の中の、日付・時刻・人数・金額のうち、2 行に分かれているもの（分かれた所を | で示す） */
-const split = (page, area) =>
-  page.locator(area).evaluateAll((boxes) => {
-    const whole =
-      /(\d+年)?\d+月\d+日(（[日月火水木金土](・祝)?）)?|\d+:\d\d〜\d+:\d\d|\d+ \/ \d+(人|チーム)|（最少 \d+）|残り \d+ ?(人|チーム)|待ち \d+ 組|（([^（）]+ )?\d+(人|チーム)）|[\d,]+円/g;
-    const found = [];
-    for (const box of boxes) {
-      const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
-      for (let node = walker.nextNode(); node; node = walker.nextNode())
-        for (const { 0: text, index } of node.data.replaceAll("\u00a0", " ").matchAll(whole)) {
-          let shown = "";
-          let last;
-          for (let i = 0; i < text.length; i++) {
-            const range = document.createRange();
-            range.setStart(node, index + i);
-            range.setEnd(node, index + i + 1);
-            const { top, width } = range.getBoundingClientRect();
-            if (width && last !== undefined && Math.abs(top - last) > 5) shown += "|";
-            if (width) last = top;
-            shown += text[i];
-          }
-          if (shown.includes("|")) found.push(shown);
-        }
-    }
-    return found;
-  });
+/** 一覧と札では、「残り 3人」「（最少 8）」なども、まとめて次の行へ送る */
+const WHOLE =
+  /(\d+年)?\d+月\d+日(（[日月火水木金土](・祝)?）)?|\d+:\d\d〜\d+:\d\d|\d+ \/ \d+(人|チーム)|（最少 \d+）|残り \d+ ?(人|チーム)|待ち \d+ 組|（([^（）]+ )?\d+(人|チーム)）|[\d,]+円/g;
 /** 一覧（.entries）の列に入りきらず、隣の列に重なったもの（列のあいだの余白までは、はみ出してよい） */
 const over = (page) =>
   page.locator(".entries li > *").evaluateAll((cells) =>
@@ -165,22 +167,45 @@ async function whole(page, path, area, has) {
   await page.locator(area).filter({ hasText: has }).first().waitFor();
   for (const width of WIDTHS) {
     await page.setViewportSize({ width, height: 780 });
-    assert.deepEqual(await split(page, area), [], `${path} の幅 ${width}`);
+    assert.deepEqual(await folded(page, area, WHOLE), [], `${path} の幅 ${width}`);
     assert.deepEqual(await over(page), [], `${path} の幅 ${width} の列`);
     await fits(page);
   }
 }
+/** 文字だけを、いまの times 倍に大きくする。画面を開き直すと戻る */
+const enlarge = (page, times) =>
+  page.evaluate((n) => {
+    const { style } = document.documentElement;
+    const shown = getComputedStyle(document.documentElement);
+    for (const size of ["--t1", "--t2", "--t3", "--t4", "--t5"])
+      style.setProperty(size, `${Number.parseFloat(shown.getPropertyValue(size)) * n}px`);
+  }, times);
+/** 画面の中身の横幅と、折らないもの（w-one）を囲まないときの横幅。文字の幅は機械の字体で違い、囲まなくてもはみ出す画面もあるので、2 つを比べる */
+const contents = (page) =>
+  page.evaluate(() => {
+    const { body, documentElement } = document;
+    const marked = documentElement.scrollWidth;
+    const plain = body.cloneNode(true);
+    for (const mark of plain.querySelectorAll("w-run, w-one")) mark.replaceWith(...mark.childNodes);
+    body.replaceWith(plain);
+    const free = documentElement.scrollWidth;
+    plain.replaceWith(body);
+    return { free, marked };
+  });
 
 const TOP = "/staff/t/kobushi";
 const { page: owner } = await openAs(browser, OWNER, {});
 const { page: helper } = await openAs(browser, HELPER, {});
-for (const [who, page] of [
-  ["スタッフ", owner],
-  ["外部スタッフ", helper],
+for (const [who, page, shown] of [
+  ["スタッフ", owner, "申し込んだ 人"],
+  // 申し込んだ人と、待っている人は出ない
+  ["外部スタッフ", helper, "空きが出た回"],
 ])
   await step(`${who}のイベントの一覧・イベントの画面・「今日」は、日時・人数・金額が途中で折れない`, async () => {
     await whole(page, `${TOP}/events`, ".events", "待ち 2 組");
     await whole(page, `${TOP}/events/${HOLIDAY}`, "main > dl", "10:00〜12:00");
+    // 申し込みと待っている人のある回は、いちばん上の状況と、名簿と、キャンセル待ちも出る
+    await whole(page, `${TOP}/events/${FREED}`, "main", shown);
     await whole(page, `${TOP}?date=${tomorrow}`, ".visits", "残り 899");
   });
 
@@ -195,7 +220,7 @@ await step(
   },
 );
 
-await step("予約の一覧は、これからもこれまでも、日時・人数・料金・キャンセル料が途中で折れない", async () => {
+await step("予約の一覧と、取り消す画面は、日時・人数・料金・キャンセル料が途中で折れない", async () => {
   const client = new Client(UA.iphone);
   await client.loginByEmail(MEMBER);
   const page = await openPage(browser, PHONE, client);
@@ -203,9 +228,89 @@ await step("予約の一覧は、これからもこれまでも、日時・人�
   // 人数も、イベントの名前から続くリンクの文。下線は切れない
   const line = await page.locator("a > .unit").evaluate((v) => getComputedStyle(v).textDecorationLine);
   assert.equal(line, "underline");
+  await whole(page, `/reservations/${ENTRY}/cancel`, "main", "（100チーム）");
   await whole(page, "/reservations?view=past", ".tickets", "キャンセル料 124,000円");
   assert.match(await page.locator(".tickets").innerText(), /年11月23日（.・祝）/);
   await page.context().close();
+});
+
+await step(
+  "画面を拡大した幅（195px）と、文字を 2 倍にした 320px・390px では、日付や金額の中で折って、囲まないときより横にはみ出さない",
+  async () => {
+    const client = new Client(UA.iphone);
+    await client.loginByEmail(MEMBER);
+    const member = await openPage(browser, PHONE, client);
+    // isOld は、main の幅を見ない古いブラウザ（css.ts の LARGE_TEXT）と同じにする。週の期間だけは、そのときも折れる
+    for (const [page, path, isOld] of [
+      [member, "/reservations"],
+      [member, "/reservations?view=past"],
+      [member, `/reservations/${ENTRY}/cancel`],
+      [owner, `${TOP}?date=${tomorrow}`],
+      [owner, `${TOP}/events/${FREED}`],
+      [owner, `${TOP}/customers/kobushi-customer`],
+      [owner, `${TOP}/bookings/kobushi-2`],
+      [owner, `${TOP}/schedule`],
+      [owner, `${TOP}/schedule`, true],
+      [member, "/f/kobushi"],
+      [member, "/f/kobushi", true],
+    ]) {
+      await page.goto(B + path);
+      await page.waitForLoadState();
+      if (isOld) await page.locator("main").evaluate(({ style }) => style.setProperty("container-type", "normal"));
+      for (const [width, times] of [
+        [195, 1],
+        [320, 2],
+        // 2 倍のまま、幅だけを変える
+        [390, 1],
+      ]) {
+        await page.setViewportSize({ width, height: 780 });
+        await enlarge(page, times);
+        const { marked, free } = await contents(page);
+        assert.ok(marked <= free, `${path} の幅 ${width}: 囲むと ${marked}、囲まないと ${free}`);
+      }
+    }
+    await member.context().close();
+  },
+);
+
+await step("4 面の施設の表は、マスの文とコートの名前の右が切れず、入るものは途中で折れない", async () => {
+  /** 表のマスとコートの名前で、右が切れている文 */
+  const cut = (page, area) =>
+    page
+      .locator(area)
+      .evaluateAll((cells) =>
+        cells.filter((v) => v.clientWidth && v.scrollWidth > v.clientWidth).map((v) => v.innerText),
+      );
+  const { page: staff } = await openAs(browser, YON_OWNER, {});
+  const guest = await openPage(browser, PHONE);
+  for (const [page, path] of [
+    [staff, "/staff/t/kobushi-yon/schedule"],
+    [guest, "/f/kobushi-yon"],
+  ]) {
+    await page.goto(B + path);
+    await page.locator(".line .event").first().waitFor();
+    // 押せるマスとコートの見出しの、読み上げの名前は、中の文と同じ（空きのマスだけは、日付とコートも付く）
+    const names = await page
+      .locator(".line li:not(.free) a, .court-name")
+      .evaluateAll((all) => all.map((v) => [v.ariaLabel, Array.from(v.childNodes, (c) => c.textContent).join(" ")]));
+    assert.ok(names.length > 4);
+    for (const [name, text] of names) assert.equal(name, text);
+    for (const width of [320, 360, 390, 430]) {
+      await page.setViewportSize({ width, height: 780 });
+      assert.deepEqual(
+        await cut(page, ".line li, .line li :not(.unseen), .court-names b"),
+        [],
+        `${path} の幅 ${width}`,
+      );
+      await fits(page);
+    }
+    // PC では、コートの名前は行の左に出る。マスは 1 行だけ
+    await page.setViewportSize({ width: 1240, height: 780 });
+    assert.deepEqual(await cut(page, ".court-name"), [], `${path} の幅 1240`);
+    await fits(page);
+  }
+  await staff.context().close();
+  await guest.context().close();
 });
 
 await step("台帳は、予約と休業の欄の日時と、月をまたぐ週の期間が、途中で折れない", async () => {
@@ -220,20 +325,16 @@ await step("台帳は、予約と休業の欄の日時と、月をまたぐ週�
 });
 
 await step(
-  "お客さん 1 人の画面・料金の設定・1 週間分の複製・「この回から後」の中止は、日時・人数・金額が途中で折れない。文字を 1.3 倍にしても、お客さん 1 人の画面は横にはみ出さない",
+  "お客さん 1 人の画面・料金の設定・1 週間分の複製・「この回から後」の中止・連絡は、日時・人数・金額が途中で折れない。文字を 1.3 倍にしても、お客さん 1 人の画面は横にはみ出さない",
   async () => {
     await whole(owner, `${TOP}/settings/courts/kobushi-A/rates`, "main .rows", "10:00〜23:00");
     await whole(owner, `${TOP}/events/week?from=${holiday}`, "main strong, fieldset", /\d日（.・?祝?）〜/);
     await whole(owner, `${TOP}/events/${BIG}/cancel?scope=after`, "main .rows", "100 / 999チーム・開催決定");
+    await whole(owner, `${TOP}/events/${BIG}/message`, "main", "はじめての人も入れる大会");
     await whole(owner, `${TOP}/customers/kobushi-customer`, "main p, main .rows", "キャンセル料 8,000円");
     await owner.setViewportSize({ width: 320, height: 780 });
-    await owner.evaluate(() => {
-      const { style } = document.documentElement;
-      const shown = getComputedStyle(document.documentElement);
-      for (const size of ["--t1", "--t2", "--t3", "--t4", "--t5"])
-        style.setProperty(size, `${Number.parseFloat(shown.getPropertyValue(size)) * 1.3}px`);
-    });
-    await fits(owner);
+    await enlarge(owner, 1.3);
+    await fits(owner, { isLarge: true });
   },
 );
 await browser.close();
