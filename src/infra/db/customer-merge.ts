@@ -152,6 +152,12 @@ export async function mergeCustomers(
     recordIfChanged(db, "customer.merge", actor, kept.id, now, { detail: `消えたほうの ID ${gone.id}` }),
     run(`UPDATE "booking" SET "customerId" = ?4 WHERE "tenantId" = ?1 AND "customerId" = ${GONE}`, kept.id),
     run(`UPDATE "eventEntry" SET "customerId" = ?4 WHERE "tenantId" = ?1 AND "customerId" = ${GONE}`, kept.id),
+    // gone に前にまとめた人の記録も、kept のものにする（gone の番号と一緒に、消えたほうの番号が消えないように。retention.ts）
+    run(
+      `UPDATE "auditLog" SET "targetId" = ?4
+       WHERE "targetType" = 'customer' AND "targetId" = ${GONE} AND "action" = 'customer.merge'`,
+      kept.id,
+    ),
     // 2 人とも待っていたイベントの分は移らず、最後に、お客さんの行と一緒に消える
     run(`UPDATE OR IGNORE "eventWait" SET "customerId" = ?4 WHERE "tenantId" = ?1 AND "customerId" = ${GONE}`, kept.id),
     // まとめたことで、もう申し込んでいるイベントを待つことになったら、待つのは終わり

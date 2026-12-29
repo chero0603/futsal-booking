@@ -7,6 +7,7 @@ import { auditLogStore } from "../src/infra/db/audit-log.ts";
 import { entryStore } from "../src/infra/db/entries.ts";
 import { tenantStore } from "../src/infra/db/tenants.ts";
 import type { App } from "./app.ts";
+import { DAILY, runCron } from "./cron.ts";
 import { create, filled, idOf, make, seen } from "./events.ts";
 import {
   addMember,
@@ -14,6 +15,7 @@ import {
   addTenant,
   MINUTE,
   named,
+  OWNER,
   press,
   pressLeave,
   rows,
@@ -281,6 +283,122 @@ test("お客さんが退会したか、ほかの行とまとまって行が無�
   ]);
   for (const { href } of shown((await tab.get(LOG)).text))
     if (href !== null) assert.equal((await tab.get(href)).status, 200, href);
+});
+
+test("もういないお客さんの番号は、1 日たった記録から、毎日の掃除で消え、種類だけが出て、リンクにならない。いまいる人の番号と、まとめた記録の「消えたほうの番号」は、その人がいる間は残る", async (t) => {
+  const { app, tab } = await opened(t, "owner");
+  named(app, "s1", "山田 花子");
+  const add = async (name: string, email = "") => {
+    t.mock.timers.tick(MINUTE);
+    const { location } = await tab.post(`${TOP}/customers/new`, { name, phone: "09000000003", email });
+    return location?.split("?")[0] ?? assert.fail(name);
+  };
+  addMember(app);
+  const [kept, twin] = [await add("鈴木 残る"), await add("鈴木 重複")];
+  await add("鈴木 退会", TARO);
+  const note = await tab.get(`${kept}/note`);
+  const written = { ...filled(note.text, `${kept}/note`), ...sentBy(note.text), note: "左利き" };
+  t.mock.timers.tick(MINUTE);
+  assert.equal((await tab.post(`${kept}/note`, written)).location, `${kept}?done=noted`);
+  const merge = `${kept}/merge/${idOf(twin)}`;
+  const { text: pair } = await tab.get(merge);
+  t.mock.timers.tick(MINUTE);
+  assert.equal((await tab.post(merge, { ...filled(pair, merge), ...sentBy(pair) })).location, `${kept}?done=merged`);
+  const member = app.browser();
+  await signIn(app, member);
+  assert.equal((await pressLeave(member)).location, "/login?done=deleted");
+
+  /** お客さんへの操作の記録（古い順）: 操作・対象の番号・内容 */
+  const saved = () =>
+    rows(app, "auditLog", "targetType", "action", "targetId", "detail").flatMap(([type, ...row]) =>
+      type === "customer" ? [row] : [],
+    );
+  const id = idOf(kept);
+  const before = saved();
+  const [, , [, leaver] = []] = before;
+  assert.deepEqual(before, [
+    ["customer.create", id, null],
+    ["customer.create", idOf(twin), null],
+    ["customer.create", leaver, null],
+    ["customer.change", id, "メモ"],
+    ["customer.merge", id, `消えたほうの ID ${idOf(twin)}`],
+  ]);
+  const nextDay = async () => {
+    t.mock.timers.tick(24 * 60 * MINUTE + 1);
+    await runCron(app, DAILY);
+    return saved();
+  };
+  await runCron(app, DAILY);
+  assert.deepEqual(saved(), before, "1 日たっていない");
+  const merged = [before[0], ["customer.create", "", null], ["customer.create", "", null], ...before.slice(3)];
+  assert.deepEqual(await nextDay(), merged);
+
+  /** 画面に出る、お客さんへの操作の、対象と内容と、リンク（古い順） */
+  const seenRows = async () =>
+    shown((await (await staffTab(app, OWNER)).get(LOG)).text)
+      .filter(({ text }) => text.includes(" / お客さん"))
+      .map(({ text, href }) => [text.split(" / ")[3], href])
+      .toReversed();
+  assert.deepEqual(await seenRows(), [
+    ["お客さん", kept],
+    ["お客さん", null],
+    ["お客さん", null],
+    ["お客さん メモ", kept],
+    [`お客さん 消えたほうの ID ${idOf(twin)}`, kept],
+  ]);
+
+  // まとめて残った人も消えたら、消えたほうの番号も消す
+  app.db.exec('DELETE FROM "customer"');
+  assert.deepEqual(await nextDay(), [
+    ["customer.create", "", null],
+    ["customer.create", "", null],
+    ["customer.create", "", null],
+    ["customer.change", "", "メモ"],
+    ["customer.merge", "", null],
+  ]);
+  assert.deepEqual(await seenRows(), [
+    ["お客さん", null],
+    ["お客さん", null],
+    ["お客さん", null],
+    ["お客さん メモ", null],
+    ["お客さん", null],
+  ]);
+});
+
+test("続けてまとめても、まとめた記録の「消えたほうの番号」は、残った人の記録として、その人がいる間は残る", async (t) => {
+  const { app, tab } = await opened(t, "owner");
+  const add = async (name: string) => {
+    t.mock.timers.tick(MINUTE);
+    const { location } = await tab.post(`${TOP}/customers/new`, { name, phone: "09000000003" });
+    return location?.split("?")[0] ?? assert.fail(name);
+  };
+  const [first, second, third] = [await add("鈴木 一"), await add("鈴木 二"), await add("鈴木 三")];
+  for (const [kept, gone] of [
+    [second, first],
+    [third, second],
+  ] as const) {
+    const merge = `${kept}/merge/${idOf(gone)}`;
+    const { text } = await tab.get(merge);
+    t.mock.timers.tick(MINUTE);
+    assert.equal((await tab.post(merge, { ...filled(text, merge), ...sentBy(text) })).location, `${kept}?done=merged`);
+  }
+  /** まとめた記録の、対象の番号と内容（古い順） */
+  const merged = () =>
+    rows(app, "auditLog", "action", "targetId", "detail").flatMap(([action, ...row]) =>
+      action === "customer.merge" ? [row] : [],
+    );
+  const nextDay = async () => {
+    t.mock.timers.tick(24 * 60 * MINUTE + 1);
+    await runCron(app, DAILY);
+    return merged();
+  };
+  const gone = [first, second].map((path) => [idOf(third), `消えたほうの ID ${idOf(path)}`]);
+  assert.deepEqual([merged(), await nextDay()], [gone, gone]);
+  app.db.exec(`DELETE FROM "customer" WHERE "id" = '${idOf(third)}'`);
+  assert.deepEqual(await nextDay(), [
+    ["", null],
+    ["", null],
+  ]);
 });
 
 test("サービス管理者がその施設に行った操作は、「運営」として出る。だれかと、理由は、HTML にも入れない", async (t) => {

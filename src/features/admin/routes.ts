@@ -2,7 +2,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { type AdminStatus, adminStatus } from "../../domain/admin.ts";
-import { ACTOR_TYPE_IDS, ACTOR_TYPES } from "../../domain/audit.ts";
+import { ACTOR_TYPE_IDS, ACTOR_TYPES, shownTarget } from "../../domain/audit.ts";
 import { adminInviteMail } from "../../domain/mail.ts";
 import { formatJst } from "../../domain/ua.ts";
 import type { AppEnv, C } from "../../http/context.ts";
@@ -113,9 +113,9 @@ admin.get("/admin/log", async (c) => {
   const { entries, hasNext } = await c.var.store.auditLog.list(page, filter);
   const shown = entries.map((e) => ({
     action: e.action,
-    // 会員は連絡先を出さず、ID で出す
+    // 会員は連絡先を出さず、ID で出す。もういない人の番号は消えていて、空なので、種類だけを出す
     actor: { kind: ACTOR_TYPES[e.actorType], name: e.actor, memberId: e.actorType === "member" ? e.actorId : null },
-    targetId: e.targetId,
+    target: e.targetId ? `対象の ID: ${e.targetId}` : `対象: ${shownTarget(e.targetType, "", null, null).text}`,
     device: e.device,
     reason: e.reason,
     detail: e.detail,

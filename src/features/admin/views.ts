@@ -96,14 +96,15 @@ ${homeLink}`;
 /** 操作の記録を絞り込む ID の長さの上限 */
 export const MAX_ID = 100;
 /**
- * 操作の記録。actor は操作した人の種類の呼び名と表示名で、memberId があれば（会員なら）連絡先を出さず、ID で会員の画面へ進める。
+ * 操作の記録。actor は操作した人の種類の呼び名と表示名で、memberId があれば（会員なら）連絡先を出さず、ID で会員の画面へ進める。target は、
+ * 対象の ID（番号を消した人なら、種類）の文。
  * roles は種類の選択肢、filter は絞り込みの条件（ページを送っても保つ）
  */
 export const auditLogBody = (v: {
   entries: {
     action: string;
     actor: { kind: string; name: string; memberId: string | null };
-    targetId: string;
+    target: string;
     device: string | null;
     reason: string | null;
     detail: string | null;
@@ -141,7 +142,7 @@ ${v.roles.map((r) => html`<option value="${r.id}"${v.filter.role === r.id ? html
     v.entries.length
       ? html`<ul class="rows">${v.entries.map(
           (e) =>
-            html`<li><div>${e.action}<p class="small">${e.at}　${actor(e.actor)}${e.device ? html`　${e.device}` : ""}<br>対象の ID: ${e.targetId}${
+            html`<li><div>${e.action}<p class="small">${e.at}　${actor(e.actor)}${e.device ? html`　${e.device}` : ""}<br>${e.target}${
               e.reason ? html`<br>理由: ${e.reason}` : ""
             }${e.detail ? html`<br>内容: ${e.detail}` : ""}</p></div></li>`,
         )}</ul>`
