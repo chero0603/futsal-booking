@@ -2,10 +2,13 @@
 // 成功したときだけ、会員本人の操作として端末名つきで残す。記録できなくても操作は止めない。マイページの表示は test/mypage.test.ts
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { FORGET_LIMIT } from "../src/domain/audit.ts";
 import { type App, startApp } from "./app.ts";
+import { DAILY, runCron } from "./cron.ts";
 import {
   addAccount,
   addMember,
+  addOther,
   adminTab,
   answerAs,
   comeBack,
@@ -255,6 +258,100 @@ test("退会: 1 行残り、会員が消えたあとも /admin/log?user=<ID> で
   const log = await admin.get("/admin/log?user=u1");
   assert.equal(log.status, 200);
   assert.match(log.text.replace(/<[^>]*>/g, " ").replace(/\s+/g, " "), new RegExp(`退会 \\S+ \\S+ 会員 u1 ${DEVICE}`));
+});
+
+/** 操作の記録を、置いた順に「操作 操作した人の種類と番号 → 対象の番号（理由）端末 時刻」で返す。番号が無ければ、- と書く */
+const recorded = (app: App) =>
+  app.db
+    .prepare('SELECT * FROM "auditLog" ORDER BY rowid')
+    .all()
+    .map((r) => {
+      const [actor, target, reason] = ["actorId", "targetId", "reason"].map((name) => String(r[name] || "-"));
+      const what = `${String(r["action"])} ${String(r["actorType"])} ${actor} → ${target}（${reason}）`;
+      return `${what}${String(r["device"])} ${String(r["createdAt"]).slice(5, 16)}`;
+    });
+
+test("もういない会員の番号は、1 日たった記録から、毎日の掃除で消える。運営が書いた理由も消え、いつ・何を・端末は残る。いまいる会員の記録は、変わらない", async (t) => {
+  const { app, tab } = await member(t);
+  addOther(app);
+  const jiro = iphone(app);
+  assert.equal((await signIn(app, jiro, "jiro@example.jp")).location, "/mypage");
+  const admin = await adminTab(app);
+  admin.headers.set("user-agent", IPHONE);
+  for (const id of ["u1", "u2"]) {
+    assert.equal(
+      (await saveCustomer(id === "u1" ? tab : jiro, { phone: "" })).location,
+      "/mypage?done=customer#customer",
+    );
+    const { location } = await admin.post(`/admin/members/${id}/email`, {
+      email: `${id}@example.jp`,
+      reason: "問 1234",
+    });
+    assert.equal(location, `/admin/members/${id}?done=email`);
+  }
+  assert.equal((await signIn(app, tab, "u1@example.jp")).location, "/mypage");
+  t.mock.timers.tick(MINUTE);
+  assert.equal((await pressLeave(tab)).location, "/login?done=deleted");
+  const before = recorded(app).filter((line) => !line.startsWith("admin."));
+  const [at, left] = [`${DEVICE} 12-11T00:00`, `${DEVICE} 12-11T00:01`];
+  assert.deepEqual(before, [
+    `account.sign_in member u2 → u2（-）${at}`,
+    `account.change_phone member u1 → u1（-）${at}`,
+    `member.change_email admin boss → u1（問 1234）${at}`,
+    `account.change_phone member u2 → u2（-）${at}`,
+    `member.change_email admin boss → u2（問 1234）${at}`,
+    `account.sign_in member u1 → u1（-）${at}`,
+    `account.delete member u1 → u1（-）${left}`,
+  ]);
+  const now = () => recorded(app).filter((line) => !line.startsWith("admin."));
+
+  // 1 日たっていない記録は、まだ変えない（ちょうど 1 日も）
+  t.mock.timers.tick(DAY - MINUTE);
+  await runCron(app, DAILY);
+  assert.deepEqual(now(), before);
+  // はじめの分の記録は 1 日を過ぎ、退会の記録は、まだちょうど 1 日
+  t.mock.timers.tick(MINUTE);
+  await runCron(app, DAILY);
+  const erased = [
+    before[0],
+    `account.change_phone member - → -（-）${at}`,
+    `member.change_email admin boss → -（-）${at}`,
+    ...before.slice(3, 5),
+    `account.sign_in member - → -（-）${at}`,
+  ];
+  assert.deepEqual(now(), [...erased, before[6]]);
+  t.mock.timers.tick(1);
+  await runCron(app, DAILY);
+  assert.deepEqual(now(), [...erased, `account.delete member - → -（-）${left}`]);
+});
+
+test("もういない人の番号は、1 日に、会員の操作・会員への操作・お客さんへの操作のそれぞれで、決めた件数まで消す。残りは、次の日に消す", async (t) => {
+  const app = startAt(t);
+  const add = app.db.prepare(
+    `INSERT INTO "auditLog" ("id", "actorId", "actorType", "action", "targetType", "targetId", "createdAt")
+     WITH RECURSIVE i(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM i WHERE n < ?1)
+     SELECT ?2 || n, ?3, ?4, 'x', ?5, ?6, ?7 FROM i`,
+  );
+  const old = new Date(Date.now() - 2 * DAY).toISOString();
+  for (const [actorId, actorType, targetType, targetId] of [
+    ["gone", "member", "booking", "b1"],
+    ["boss", "admin", "member", "gone"],
+    ["s1", "staff", "customer", "gone"],
+  ] as const)
+    add.run(FORGET_LIMIT, targetType, actorId, actorType, targetType, targetId, old);
+  const left = () =>
+    ["booking", "member", "customer"].map(
+      (type) =>
+        rows(app, "auditLog", "targetType", "actorId", "targetId").filter(
+          ([of, ...ids]) => of === type && ids.includes("gone"),
+        ).length,
+    );
+  assert.deepEqual(left(), Array(3).fill(FORGET_LIMIT + 1));
+  await runCron(app, DAILY);
+  assert.deepEqual(left(), [1, 1, 1]);
+  await runCron(app, DAILY);
+  assert.deepEqual(left(), [0, 0, 0]);
+  assert.equal(rows(app, "auditLog", "id").length, 3 * (FORGET_LIMIT + 1), "記録は残る");
 });
 
 test("記録に失敗しても会員の操作の結果は変えず、診断ログに audit.write_failed を要求ごとに 1 回出す", async (t) => {
