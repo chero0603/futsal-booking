@@ -538,6 +538,7 @@ test("アプリのログイン画面には、メールアドレスの欄だけ�
     const page = await tab.get(path);
     assert.deepEqual(screen(page).actions, [`${action} コードを送る`]);
     assert.doesNotMatch(plain(page.text), /LINEで|Googleで|顔・指紋|パスキー|または|次の方法/, path);
+    assert.doesNotMatch(page.text, /<img|social/, `${path}: LINE・Google のロゴとボタン`);
     assert.match(plain(page.text), /LINE・Google で会員登録した方も、登録したメールアドレスでログインできます。/);
     // 使わないパスキーのスクリプトと、その通信は許さない
     assert.deepEqual(scripts(page), [TELL, OPENED, "/assets/field-rules.js", "/assets/form.js"]);
