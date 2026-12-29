@@ -160,7 +160,13 @@ export function startApp(
         points.push(point);
       },
     }),
-    config: appConfig({ baseUrl: ORIGIN, secure: false, mail: { transport: "console" }, ...over.config }),
+    config: appConfig({
+      baseUrl: ORIGIN,
+      secure: false,
+      mail: { transport: "console" },
+      push: "console",
+      ...over.config,
+    }),
     secrets: {
       authSecret: randomBytes(32).toString("base64"),
       line: { clientId: "line-id", clientSecret: "line-secret" },

@@ -127,7 +127,7 @@ Mac に Xcode（26.4 以上）を入れ、Xcode の設定で Apple ID を足し�
      - テストトラックの管理、テスターリストの編集
      - ストアでの表示の管理
    - 預ける: `npm run eas -- credentials` の「Google Service Account」、「Manage your Google Service Account Key for Play Store Submissions」で、鍵のファイルの場所を入れます。登録したら、手元のファイルは消します
-5. 本番のサーバーの `PUSH_TRANSPORT` を `expo` にして、デプロイします（`docs/production.md`。アプリを公開する前に、同じ文書の「スマホの通知を、このアプリからしか送れないようにする」も行う）。空のままだと、アプリでは受け取る設定にできるのに、通知は届きません
+5. 本番のサーバーの `PUSH_TRANSPORT` を `expo` にして、デプロイします（`docs/production.md`。アプリを公開する前に、同じ文書の「スマホの通知を、このアプリからしか送れないようにする」も行う）。空のままだと、通知を受け取る設定のボタンが、アプリに出ません
 6. 作って、上げます。iPhone は TestFlight に、Android は内部テストに上がります（お客さんには、まだ出ない）。App Store Connect のアプリは、はじめて上げるときに、日本語を主言語にして自動で作られます
 
    ```bash

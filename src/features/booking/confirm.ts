@@ -63,6 +63,7 @@ export const contactOf = (
   { values, errors = [], notice = null }: Filled,
 ) => ({
   guest: guestOf(who, path),
+  hasEmail: who.email !== null,
   mark: who.mark,
   switched: who.switched,
   isMember: who.member !== null,
