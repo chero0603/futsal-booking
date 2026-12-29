@@ -1,7 +1,8 @@
 // サービス管理者が扱う会員の D1 の読み書き（src/infra/db/members.ts）。画面からの流れは test/admin-member-screens.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Actor } from "../src/domain/audit.ts";
+import { AUDIT_LOG_DAYS, type Actor } from "../src/domain/audit.ts";
+import { cleanup } from "../src/infra/db/cleanup.ts";
 import { memberStore } from "../src/infra/db/members.ts";
 import { memoryD1 } from "./d1.ts";
 
@@ -25,7 +26,7 @@ function members() {
   addSession.run("s2", iso, "t2", iso, iso, "u1");
   addSession.run("s3", iso, "t3", iso, iso, "u2");
   const count = (sql: string, ...args: string[]) => db.prepare(sql).all(...args).length;
-  return { db, store: memberStore(binding), count };
+  return { db, binding, store: memberStore(binding), count };
 }
 
 test("検索は、メールアドレス（大文字・小文字を区別しない）・電話番号・ID の完全一致だけ", async () => {
@@ -162,4 +163,32 @@ test("利用を停止した会員には、DB でもログインの状態とロ�
   await store.setSuspended("u1", false, A1, "確認済み", null, NOW);
   assert.equal(add.session().changes, 1);
   assert.equal(add.account().changes, 1);
+});
+
+test("停止した日（日本時間）と理由は、停止している間、会員の行に残る。操作の記録が消えた後も残り、再開すると消える", async (t) => {
+  const { db, binding, store, count } = members();
+  const suspension = async (id = "u1") => (await store.find(id))?.suspension;
+  const kept = { on: "2026-12-20", reason: "ほかの会員への 迷惑行為" };
+  // 日本時間では、もう次の日
+  const night = new Date("2026-12-19T15:30:00Z");
+  assert.equal(await suspension(), null, "停止する前");
+  assert.equal(await store.setSuspended("u1", true, A1, kept.reason, null, night), true);
+  assert.deepEqual(await suspension(), kept);
+  assert.deepEqual((await store.search("u1", null))[0]?.suspension, kept);
+  assert.equal(await suspension("u2"), null, "ほかの会員はそのまま");
+  assert.equal(await store.setSuspended("u1", true, A1, "別の理由", null, NOW), false);
+  assert.deepEqual(await suspension(), kept, "停止中をもう一度停止しても、はじめの日と理由のまま");
+
+  t.mock.timers.enable({ apis: ["Date"], now: NOW.getTime() + (AUDIT_LOG_DAYS + 1) * 864e5 });
+  await cleanup(binding);
+  assert.equal(count('SELECT 1 FROM "auditLog"'), 0);
+  assert.deepEqual(await suspension(), kept, "操作の記録が消えた後");
+
+  assert.equal(await store.setSuspended("u1", false, A1, "確認済み", null, new Date()), true);
+  assert.equal(await suspension(), null);
+  assert.equal(count('SELECT 1 FROM "user" WHERE "banReason" IS NOT NULL'), 0, "再開した会員の行に、何も残さない");
+
+  // 理由を行に残す前に停止した会員
+  db.exec(`UPDATE "user" SET "banned" = 1 WHERE "id" = 'u2'`);
+  assert.deepEqual([(await store.find("u2"))?.suspended, await suspension("u2")], [true, null]);
 });

@@ -199,6 +199,13 @@ ${textField(SUSPEND_REASON, reason, errors)}
 <button type="submit" class="btn btn-danger">利用を停止する</button>
 </form></section>`;
 
+/** 利用を停止した日と理由。null は、会員の行に残す前に停止した会員（操作の記録には 1 年残る） */
+const suspensionFacts = (suspension: { on: string; reason: string } | null) =>
+  suspension
+    ? html`<dt>停止した日</dt><dd>${suspension.on}</dd>
+<dt>停止した理由</dt><dd>${suspension.reason}</dd>`
+    : html`<dt>停止した日と理由</dt><dd>残っていません。下の「この会員の操作の記録」で確かめてください。</dd>`;
+
 /** 会員 1 人の画面: 連絡先と、メールアドレスの書き換え・電話番号の解除・利用の停止と再開 */
 export const memberBody = (v: {
   member: {
@@ -210,6 +217,7 @@ export const memberBody = (v: {
     phone: string | null;
     createdAt: string;
     suspended: boolean;
+    suspension: { on: string; reason: string } | null;
   };
   notice: string | null;
   failed: boolean;
@@ -227,6 +235,7 @@ ${alert(v.notice, v.failed ? "error" : "info")}${errorSummary(v.errors)}
 <dt>携帯電話番号</dt><dd>${v.member.phone ?? "電話番号は登録されていません"}</dd>
 <dt>登録日時</dt><dd>${v.member.createdAt}</dd>
 <dt>ID</dt><dd>${v.member.id}</dd>
+${v.member.suspended ? suspensionFacts(v.member.suspension) : ""}
 </dl>
 <section><h2>メールアドレスを書き換える</h2>
 <p class="small">メールアドレスが使えなくなった会員から、お問い合わせを受けて本人と確かめたときに使います。書き換えると、会員のログイン中の端末はすべてログアウトし、前と新しいアドレスの両方に知らせます。</p>
