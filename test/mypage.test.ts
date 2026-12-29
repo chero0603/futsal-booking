@@ -775,7 +775,9 @@ test("退会: 1 日までは、毎日の掃除の後に、残っていた画面�
   assert.equal((await tab.post(LEAVE, sent)).location, "/login?done=deleted");
   t.mock.timers.tick(1);
   await runCron(app, DAILY);
-  assert.equal((await tab.post(LEAVE, sent)).location, "/login");
+  // 番号の無い記録が、番号を送らない人のものとされない
+  for (const values of [sent, {}, { terms: "" }, { member: "" }])
+    assert.equal((await app.browser().post(LEAVE, values)).location, "/login");
 });
 
 test("退会: ログインしていない人が、退会していない会員の番号を送っても、退会したとは案内しない", async (t) => {

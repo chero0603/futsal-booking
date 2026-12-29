@@ -365,6 +365,42 @@ test("もういないお客さんの番号は、1 日たった記録から、毎
   ]);
 });
 
+test("続けてまとめても、まとめた記録の「消えたほうの番号」は、残った人の記録として、その人がいる間は残る", async (t) => {
+  const { app, tab } = await opened(t, "owner");
+  const add = async (name: string) => {
+    t.mock.timers.tick(MINUTE);
+    const { location } = await tab.post(`${TOP}/customers/new`, { name, phone: "09000000003" });
+    return location?.split("?")[0] ?? assert.fail(name);
+  };
+  const [first, second, third] = [await add("鈴木 一"), await add("鈴木 二"), await add("鈴木 三")];
+  for (const [kept, gone] of [
+    [second, first],
+    [third, second],
+  ] as const) {
+    const merge = `${kept}/merge/${idOf(gone)}`;
+    const { text } = await tab.get(merge);
+    t.mock.timers.tick(MINUTE);
+    assert.equal((await tab.post(merge, { ...filled(text, merge), ...sentBy(text) })).location, `${kept}?done=merged`);
+  }
+  /** まとめた記録の、対象の番号と内容（古い順） */
+  const merged = () =>
+    rows(app, "auditLog", "action", "targetId", "detail").flatMap(([action, ...row]) =>
+      action === "customer.merge" ? [row] : [],
+    );
+  const nextDay = async () => {
+    t.mock.timers.tick(24 * 60 * MINUTE + 1);
+    await runCron(app, DAILY);
+    return merged();
+  };
+  const gone = [first, second].map((path) => [idOf(third), `消えたほうの ID ${idOf(path)}`]);
+  assert.deepEqual([merged(), await nextDay()], [gone, gone]);
+  app.db.exec(`DELETE FROM "customer" WHERE "id" = '${idOf(third)}'`);
+  assert.deepEqual(await nextDay(), [
+    ["", null],
+    ["", null],
+  ]);
+});
+
 test("サービス管理者がその施設に行った操作は、「運営」として出る。だれかと、理由は、HTML にも入れない", async (t) => {
   const { app, tab } = await opened(t, "owner");
   const now = new Date().toISOString();

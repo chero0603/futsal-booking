@@ -210,11 +210,14 @@ export const ownBookingStore = (db: D1Database) => ({
 
   leave: leave(db),
 
-  /** 退会を終えた会員か。会員の行は残らないので、退会の記録で見分ける（1 日たつと、番号を消すので、分からなくなる。retention.ts） */
+  /**
+   * 退会を終えた会員か。会員の行は残らないので、退会の記録で見分ける（1 日たつと、番号を消すので、分からなくなる。retention.ts）。番号を
+   * 送らない人を、番号を消した記録の人としない
+   */
   hasLeft: async (userId: string) =>
     (await db
       .prepare(
-        `SELECT 1 FROM "auditLog" WHERE "actorId" = ? AND "actorType" = 'member' AND "action" = 'account.delete'`,
+        `SELECT 1 FROM "auditLog" WHERE "actorId" = ? AND "actorId" <> '' AND "actorType" = 'member' AND "action" = 'account.delete'`,
       )
       .bind(userId)
       .first()) !== null,
