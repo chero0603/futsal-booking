@@ -21,7 +21,7 @@
 
   /**
    * 開いた画面と、そこまでに送ったもの。「戻る」で出し直せるように、欄に入れたものごと持つ。
-   * - table: 貼り付けた表の行（rows）と列の数（width）・合わせた列（columns）・取り込んだ回の番号（runs）
+   * - table: 貼り付けた表の行（rows）と列の数（width）・合わせた列（columns）・取り込んだ回の番号（runs）と、回ごとの、入った行の番号（entered）
    * - at: この画面で扱っている 500 行が、表の何行目からか（見出しを除いて 0 から）
    * - known: それより前の行のうち、後の行と比べるもの（取り込む前から登録されていた人など。取り込んだものは、サーバーが見分ける）
    * - work: ここから送っているか、途中で止まったもの（bodies）と、返った画面（pages）、次の画面に渡すもの（next）
@@ -87,7 +87,7 @@
       const { rows, width } = read;
       const top = rows.findIndex(isFilled) + 1;
       const text = [...rows.slice(0, top), ...rows.slice(top).filter(isFilled).slice(0, SAMPLES)].join("");
-      const next = { table: { rows, width, runs: new Set() }, at: 0, known: [] };
+      const next = { table: { rows, width, runs: new Set(), entered: new Map() }, at: 0, known: [] };
       return { bodies: [new URLSearchParams({ text, width })], next };
     }
     if (action === "next") {
@@ -109,31 +109,22 @@
     return table?.columns ? table.rows.length - Number(table.columns.get("skip")) - at - RUN : 0;
   }
 
-  /**
-   * 取り込んでいる途中（bodies のうち、pages まで返ったところ）で断られたときの、まだ入っていない行。入れた分は、直しが要るまま残った行だけ。
-   * 結果の画面から送り直したときは、どの分も前に入れてあるので、まだ送り直していない分も、いまの画面に残っている行だけ
-   */
-  function waitingOf({ rows, columns }, at, { bodies, pages }) {
-    // はじめの分が入っていなければ、後の分も、確かめただけ（send）
-    const entered = pages.filter(isDone);
-    const isAgain = isDone(main);
-    const shown = isAgain ? [...entered, ...findAll("[data-part]").slice(entered.length)] : entered;
-    const lines = shown.flatMap((on) => findAll("fieldset[id^=row-]", on)).map(({ id }) => Number(id.slice(4)));
-    const from = isAgain
-      ? Number(columns.get("skip")) + at + RUN
-      : Number.parseInt(bodies[entered.length].get("rows").slice(1)) - 1;
-    return [...lines.map((n) => rows[n - 1]), ...rows.slice(from)];
+  /** 取り込んだ分の画面（page）から、回 run で入った行の番号（data-lines。表の 1 行目が 1）を覚える */
+  function keepEntered({ entered }, run, page) {
+    const lines = find("[data-lines]", page).dataset.lines.split(" ").map(Number);
+    entered.set(run, [...(entered.get(run) ?? []), ...lines]);
   }
 
   /**
-   * 断られたときに、貼り付けの欄に戻す表。見出しと、まだ取り込んでいない行（1 回も取り込んでいなければ、表の全体）。行の番号が変わるので、
-   * 次は新しい表として送る（前の回の番号を付けると、同じ番号の、もう入った行と取り違えられて、入らない）
+   * 断られたときに、貼り付けの欄に戻す表。見出しと、いまの 500 行から後の、まだ入っていない行（1 回も取り込んでいなければ、表の全体）。行の番号が
+   * 変わるので、次は新しい表として送る（前の回の番号を付けると、同じ番号の、もう入った行と取り違えられて、入らない）。入っているのは、返った画面
+   * （page）の一覧にある、取り消していない回（data-run）の行だけ。ほかの画面で取り消した回の行は残す（一覧に無い古い回の行も。二重には入らない）
    */
-  function leftOf({ table, at }, work) {
-    const { rows, columns, runs } = table;
+  function leftOf({ table: { rows, columns, runs, entered }, at }, page) {
     if (!runs.size) return rows.join("");
     const skip = Number(columns.get("skip"));
-    return [...rows.slice(0, skip), ...(work.isRun ? waitingOf(table, at, work) : rows.slice(skip + at))].join("");
+    const lines = new Set(findAll("[data-run]", page).flatMap(({ dataset }) => entered.get(dataset.run) ?? []));
+    return rows.filter((_, i) => i < skip || (i >= skip + at && !lines.has(i + 1))).join("");
   }
 
   /** スクリプトが動くときだけのものを出す */
@@ -212,7 +203,7 @@
     const page = gather(pages);
     // 貼り付けの欄に戻るときは、入れてあったものを残す（送ったのは、表の一部だけなので）
     const [pasted, sent] = [find("#text"), find("#text", page)];
-    if (sent) sent.value = pasted?.value ?? leftOf(next, work);
+    if (sent) sent.value = pasted?.value ?? leftOf(next, page);
     // 欄に残すのは、貼り付けたままの行なので、確認の画面で直したところは、戻って送り直してもらう。コートを戻す前に「次へ」を押しても残す
     const fixed = find("[data-fixed]", page);
     if (fixed) fixed.hidden = !work.hasFixes && !find("[data-fixed]:not([hidden])");
@@ -314,6 +305,7 @@
       body.set("seen", [...next.known, ...pages.map((page) => find("[data-seen]", page)?.value)].join("\n"));
       last = await send(body, pages).catch(() => ({ why: "offline" }));
       if (last.page) pages.push(last.page);
+      if (last.page && isDone(last.page)) keepEntered(next.table, body.get("run"), last.page);
     }
     isBusy = false;
     status.hidden = true;

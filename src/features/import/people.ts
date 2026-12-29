@@ -39,7 +39,12 @@ export const contactColumns = (sent: Sent) => [
 const NO_CONTACT = "電話番号かメールアドレスの、どちらかを入力してください。";
 const CONTACT = ["name", "phone", "email"] as const;
 type Contact = { n: string } & Record<(typeof CONTACT)[number], string>;
-/** 名前と連絡先を、お客さんの画面と同じ決まりで読む。電話番号だけは、メールアドレスがあれば、無くてもよい。無い連絡先は空 */
+/** 連絡先が 1 つも無いか。誤りは、電話番号の欄だけに付く（readContact）ので、画面では、メールアドレスの欄も、いっしょに出す */
+export const isLost = ({ phone, email }: { phone: string; email: string | null }) => !phone && !email;
+/**
+ * 名前と連絡先を、お客さんの画面と同じ決まりで読む。電話番号だけは、メールアドレスがあれば、無くてもよい。どちらも無ければ、同じ誤りが 2 つ
+ * 並ばないように、電話番号の欄だけに付ける。無い連絡先は空
+ */
 export function readContact(row: Contact) {
   const person: Contact = {
     n: row.n,
@@ -47,10 +52,10 @@ export function readContact(row: Contact) {
     phone: CUSTOMER_RULES.phone.normalize(restoreZero(row.phone)),
     email: CUSTOMER_RULES.email.normalize(row.email),
   };
-  const isLost = !person.phone && !person.email;
+  const noPhone = isLost(person) ? NO_CONTACT : null;
   const errors = CONTACT.flatMap((id) => {
-    const problem = id === "phone" && !person.phone ? null : CUSTOMER_RULES[id].problem(person[id]);
-    return lineError(row.n, id, isLost && id !== "name" ? NO_CONTACT : problem);
+    const problem = id === "phone" && !person.phone ? noPhone : CUSTOMER_RULES[id].problem(person[id]);
+    return lineError(row.n, id, problem);
   });
   return { person, errors };
 }
@@ -112,6 +117,20 @@ export const readable = (checked: Checked[]) =>
 /** 入れられる人を、表の次の分を確かめるときに渡す形にする（空白を除いた名前と連絡先には、タブも改行も入らない） */
 export const seenOf = (good: Omit<Imported, "memberUntil">[]) =>
   good.map(({ n, phone, name, email }) => [n, phone, bareName(name), email ?? ""].join("\t")).join("\n");
+
+/** 同じ電話番号の人がもういる人（sharing）が、1 人でもいるときに出す文（"near" の数が 0 なら隠す） */
+export const NEAR_NOTE = {
+  id: "near",
+  text: "同じ電話番号の人がもういても、名前などが違えば、別の人として足します。同じ人なら、取り込んだ後に、お客さんの画面で、1 人にまとめてください。",
+};
+/**
+ * これから足す人のうち、同じ電話番号の人がもういる人の行目と、だれがもういるかの文。番号は、家族やチームで使うことがあり、それだけでは同じ人と
+ * 決めないので（docs/booking-staff.md「同じ人の見分け方」）、知らせるだけにする
+ */
+export async function sharing(c: C, tenantId: string, runs: string[], people: { n: string; phone: string }[]) {
+  const found = people.length ? await c.var.store.imports.samePhone(tenantId, runs, people) : [];
+  return new Map(found.map(({ n, name, others }) => [n, `もういる人：${name}${others ? ` ほか ${others} 人` : ""}`]));
+}
 
 type Registered = Awaited<ReturnType<C["var"]["store"]["imports"]["registered"]>>[number];
 /** 取り込んだ人の ID（回-行目）から、行目を引く。会員の行にまとまった人は、ほかの ID になっているので、null */

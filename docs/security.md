@@ -14,7 +14,7 @@
 - `/api/auth` で開けているのは、LINE・Google からの戻りと、パスキーの登録とログインだけです（`src/features/api/routes.ts`）。ほかの Better Auth の API は 404 にし、回数制限・本人確認・開いた会員の確かめをする画面の処理からだけ呼びます。Better Auth の更新で API が増えても開きません（`test/auth-api.test.ts`）。開けている API には、Better Auth の回数制限（同じ IP は、API ごとに 60 回まで。最後に通ってから 1 分空くと、数え直す。アドレスの字を `%xx` に変えた要求は、数える前に 404）が付き、パスキーの応答の送信は、ほかのサイトからなら拒否します（`trustedOrigins`）
 - HTML と JSON の応答には `Cache-Control: no-store`、すべての応答にセキュリティのヘッダー（CSP・`X-Frame-Options`・`Referrer-Policy` など。`src/http/headers.ts`）を付けます
 - POST は、ほかのサイトからの送信を拒否します（`hono/csrf`。`src/app.ts`）
-- 送られた本文は 10MB までです。超えると、だれが送っても、ログインを読む前に 413 で断ります（`src/app.ts`）。画像（`/signup`・`/mypage/public-profile`）と名簿の取り込みには、それぞれの上限があり、欄のそばに文を出します
+- 送られた本文は 10MB までです。超えると、だれが送っても、ログインを読む前に 413 で断ります（`src/app.ts`）。画像（`/signup`・`/mypage/public-profile`）と、名簿・予約・休業・イベントの取り込みには、それぞれの上限があり、欄のそばに文を出します
 - 誤りや知らせを出した画面は、アドレスが送り先のままです。開き直した `GET` では、何も送らず、書かず、Cookie も変えずに、元の画面へ移します。使えるアドレスかどうかで、移る先は変わりません（`test/reopen-screens.test.ts` が、戻る先の書き忘れも止めます）
 - スマホのアプリの中かは、User-Agent の `FutsalApp/<版>` で見分けます（`src/http/in-app.ts`）。どのタブかも、その後ろに付きます。だれでも名乗れるので、お客さんの画面の見た目・ログイン方法（`docs/rules.md`「アプリでのログイン」）・アプリへの知らせ・チーム名を表に出すか・戻る先の画面の出し分けにだけ使い、権限の判断には使いません（`test/app-screens.test.ts`）
 - 診断ログは固定イベントの JSON です。HTTP と cron ごとにサーバーで `operation_id` を作り、非同期処理は親と同じ ID で `phase` を `background` に分けます。1 つの処理で、同じイベントは 1 回だけ記録します。決めた項目だけを選んで書き（`src/infra/log.ts`）、画像のキー（URL が分かる）、URL、宛先、本文、秘密、例外の詳細は記録しません。Better Auth の標準ログは無効です。ローカルのダミー送信 `[mail]` は別です。ログ障害でも処理を続けるので監査証跡には使えません。Cloudflare の呼び出しごとの自動のログとトレースは、`wrangler.jsonc` の `observability` で止めています（`test/wrangler-config.test.ts`）。Cloudflare がアプリのログや例外に付ける情報は、公開の前に `docs/release-check.md` で確かめます

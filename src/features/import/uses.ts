@@ -245,6 +245,19 @@ export const choicesOf = (list: { id: string; name: string }[]): Choice[] => [
   ...list.map(({ id, name }) => ({ value: id, label: name })),
 ];
 
+/**
+ * 行の値の、表に書いてあった名前（コートなど）を、選んだものの名前に替えたもの。書き出す CSV に使う（表の名前のままだと、取り込み直したときに、
+ * 直す前のものになる）。選んだものが、もう選べなければ（コートを隠したなど）、表に書いてあった名前のまま
+ */
+export function writtenOf(row: UseRow, columns: Column[]) {
+  const values: Record<string, string> = { ...row };
+  for (const { id, written, choices = [] } of columns) {
+    const name = values[id] && choices.find(({ value }) => value === values[id])?.label;
+    if (written && name) values[written] = name;
+  }
+  return values;
+}
+
 /** 直しが要る行の欄。出すのは、誤りのある欄と、いっしょに直すもの（shows）だけ */
 function fixOf(v: Checked<UseRow, unknown>, columns: Column[], name: string): Part["fixes"][number] {
   const { row, errors, shows } = v;
@@ -260,7 +273,7 @@ function fixOf(v: Checked<UseRow, unknown>, columns: Column[], name: string): Pa
   const when = [values["date"], values["start"]].filter(Boolean).join(" ");
   return {
     n: row.n,
-    who: [when, row.court, name].filter(Boolean).join("　"),
+    who: [when, writtenOf(row, columns)["court"], name].filter(Boolean).join("　"),
     errors,
     fields: columns.flatMap((column) => fieldOf(column) ?? []),
   };
@@ -298,6 +311,7 @@ export function partOf<R extends UseRow, E extends Entry, O extends Own>(
   return {
     seen: seenOf(fresh),
     known: "",
+    entered: entered.map(({ row }) => row.n),
     counts: [
       { id: "total", label: `表の${one}`, count: list.length + others + bad.length + over.length },
       { id, label, count: list.length },

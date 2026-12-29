@@ -41,10 +41,10 @@ import {
   timeProblem,
   type Use,
   type UseRow,
+  writtenOf,
 } from "./uses.ts";
 import type { Words } from "./views.ts";
 
-type Written = (typeof EVENT_COLUMNS)[number]["id"];
 const ITEMS = [...EVENT_COLUMNS.map(({ id }) => id), "courtId", "typeId", "closeHours"] as const;
 /** closeHours は、選んだ締め切り。空なら、表に書いてあるもの（deadline）を読む */
 type Row = UseRow & Record<(typeof ITEMS)[number], string>;
@@ -246,11 +246,6 @@ const columnsOf = (places: Places): Column[] => [
  * 「料金が無い」になる）
  */
 const writtenIn = (sent: Sent) => EVENT_COLUMNS.filter(({ id }) => sent["fee"] || (id !== "fee" && id !== "memberFee"));
-/** 書き出す CSV に入れる、行の値。締め切りは、選んだものの文にする（取り込み直すときに、読めるように） */
-const writtenOf = (row: Row, id: Written) => {
-  const chosen = EVENT_CHOICES.deadlines.find(({ value }) => value === row.closeHours);
-  return id === "deadline" && chosen ? chosen.label : row[id];
-};
 
 export const events: SheetOf<Row> = {
   path: "events",
@@ -298,11 +293,12 @@ export const events: SheetOf<Row> = {
         })
       : first;
     if (!sorted) return null;
+    const columns = columnsOf(places);
     const part = partOf(sorted, {
       o,
       words: WORDS,
       done,
-      columns: columnsOf(places),
+      columns,
       nameOf: ({ title }) => title,
       lineOf: ({ use, own }) => {
         const v = own ?? use?.entry;
@@ -323,11 +319,10 @@ export const events: SheetOf<Row> = {
       ...part,
       rows: toCsv(rows.map((row) => [row.n, ...ITEMS.map((id) => row[id])])),
       left: toCsv(
-        sorted.bad.map(({ row, errors }) => [
-          row.n,
-          ...writtenIn(sent).map(({ id }) => writtenOf(row, id)),
-          reasonOf(errors),
-        ]),
+        sorted.bad.map(({ row, errors }) => {
+          const written = writtenOf(row, columns);
+          return [row.n, ...writtenIn(sent).map(({ id }) => written[id] ?? ""), reasonOf(errors)];
+        }),
       ),
       different: part.different.map(({ n, own }) => ({ n, href: `/staff/t/${tenantId}/events/${own.eventId}` })),
       notes: [
