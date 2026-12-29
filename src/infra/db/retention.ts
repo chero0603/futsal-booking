@@ -7,22 +7,28 @@ import { OWNER } from "./customer-merge.ts";
 import { all, count } from "./rows.ts";
 
 /**
+ * お客さん（"customer"）に、until（式）から後に終わる予約と申し込みが 1 件も無いこと。取り消したものと、来なかったものも、使ったと数える。
+ * 新しいものから見て、見つかったら読むのをやめる
+ */
+export const unvisited = (until: string) => `(SELECT 1 FROM "booking" b
+    WHERE b."customerId" = "customer"."id" AND b."tenantId" = "customer"."tenantId" AND b."endAt" >= ${until}
+    ORDER BY b."createdAt" DESC LIMIT 1) IS NULL
+  AND (SELECT 1 FROM "eventEntry" n JOIN "event" e ON e."id" = n."eventId"
+    WHERE n."customerId" = "customer"."id" AND n."tenantId" = "customer"."tenantId" AND e."endAt" >= ${until}
+    ORDER BY n."createdAt" DESC LIMIT 1) IS NULL`;
+
+/**
  * 情報を消すお客さん（"customer"）の条件。会員のもの（OWNER）と、だれでもない行（名前が空）は入れない。残す期間は、最後の利用（取り消した
  * ものと、来なかったものも。これからのものも、ここで残る）・登録した日・メンバーの期限の日・スタッフが連絡先か期限かメモを直した日（操作の
  * 記録で分かる。本人がネットで電話番号を足した日も入る）の、いちばん遅い日から数える。待ちの行は、やめたり中止になったりすると消えるので、
  * その分は "waitedUntil"（0029_waited_until.sql）で見る。until と day は、境目（EraseLine）を引く引数。
- * 予約と申し込みは、新しいものから見て、見つかったら読むのをやめる。w."tenantId" の + は、その人のキャンセル待ちだけを引かせるため（無いと、
+ * w."tenantId" の + は、その人のキャンセル待ちだけを引かせるため（無いと、
  * 施設の全員の分を、1 人ごとに読む）
  */
 export const erasable = (until: string, day: string) =>
   `"name" <> '' AND "createdAt" < ${until} AND "waitedUntil" < ${until} AND coalesce("memberUntil", '') < ${day}
   AND ${OWNER} IS NULL
-  AND (SELECT 1 FROM "booking" b
-    WHERE b."customerId" = "customer"."id" AND b."tenantId" = "customer"."tenantId" AND b."endAt" >= ${until}
-    ORDER BY b."createdAt" DESC LIMIT 1) IS NULL
-  AND (SELECT 1 FROM "eventEntry" n JOIN "event" e ON e."id" = n."eventId"
-    WHERE n."customerId" = "customer"."id" AND n."tenantId" = "customer"."tenantId" AND e."endAt" >= ${until}
-    ORDER BY n."createdAt" DESC LIMIT 1) IS NULL
+  AND ${unvisited(until)}
   AND NOT EXISTS (SELECT 1 FROM "eventWait" w JOIN "event" e ON e."id" = w."eventId"
     WHERE w."customerId" = "customer"."id" AND +w."tenantId" = "customer"."tenantId" AND e."endAt" >= ${until})
   AND NOT EXISTS (SELECT 1 FROM "auditLog" l

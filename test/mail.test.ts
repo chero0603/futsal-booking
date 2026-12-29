@@ -10,14 +10,17 @@ import {
   otpMail,
   accountDeletedMail,
   accountRegisteredMail,
+  leaveNoticeMail,
   memberChangedMail,
   signUpTakenMail,
   staffPasskeyMail,
+  unusedErasedMail,
   weeklyMail,
 } from "../src/domain/mail.ts";
 import { eventMessageMail } from "../src/domain/booking-mail.ts";
 import { timeOf } from "../src/domain/jst.ts";
 import { type Figures, spansOf, type Summary } from "../src/domain/stats.ts";
+import { BY_YOURSELF } from "../src/http/views/line-permission.ts";
 import { appConfig } from "./helpers.ts";
 
 const config = appConfig({ appName: "テスト会員", baseUrl: "https://member.example.jp" });
@@ -110,6 +113,42 @@ test("会員登録・会員情報変更・退会の完了通知には、日時�
   assert.doesNotMatch(deletedWithSupport.text, /example\.jp\/support/);
 });
 
+test("1 年使っていない会員への予告: 使われていないこと、消える日、その前の日までのログインで残ること、消えるもの、LINE の許可の外し方を書く", () => {
+  const { subject, text } = leaveNoticeMail(config, "2028-01-01");
+  assert.equal(subject, "【テスト会員】1年近く使われていないため、会員の情報を消します");
+  assert.equal(
+    text,
+    `このメールアドレスで登録した、テスト会員の会員の情報が、1年近く使われていません。
+このまま使われなければ、2028年1月1日に、会員の情報を消します。消した情報は、元に戻せません。
+
+残すときは、2027年12月31日までに、ブックマークか検索からテスト会員を開いて、ログインしてください。ログインすれば、このまま使えます。
+
+消えるもの
+・会員の情報（メールアドレス・ユーザーネーム・お名前・電話番号など）と、ログイン方法
+・予約したことのある施設にある、お名前・連絡先・メンバーの期限
+予約の記録は、だれのものか分からない形で残ります。
+
+LINEでログインしたことのある方へ
+会員の情報を消した後も、LINEに出した許可は残ります。LINEアプリの「設定」→「アカウント」→「連動アプリ」から、ご自分で外せます。
+
+心当たりがない場合や、もう使わない場合は、何もしなくてかまいません。
+
+――
+テスト会員
+テスト会員からのメールにリンクは入っていません。リンク付きのメールは開かずに削除してください。`,
+  );
+  assert.ok(text.includes(BY_YOURSELF), "許可の外し方は、画面の文と同じ");
+});
+
+test("1 年使われなかった会員を消した後の知らせ: 消した理由と、もう一度使うときは新しく登録することを書く", () => {
+  const { subject, text } = unusedErasedMail(config);
+  assert.equal(subject, "【テスト会員】会員の情報を消しました");
+  assert.match(
+    text,
+    /^このメールアドレスで登録した、テスト会員の会員の情報は、1年使われなかったため、消しました。\n\nもう一度使うときは、新しく会員登録をしてください。前の情報と予約は、戻りません。\n\n――\n/,
+  );
+});
+
 test("会員登録のお知らせ: 新規登録で入力したアドレスが会員のものなら、コードの代わりに、ログインしてから追加するよう案内する", () => {
   const m = signUpTakenMail(config, "taro@example.jp", "LINE");
   assert.ok(m);
@@ -189,6 +228,8 @@ test("どのメールにもリンクを入れず、リンク付きのメール�
       "ne*@example.jp",
     ),
     { to: "taro@example.jp", ...weeklyMail(config, "うみ", summary(), MONDAY) },
+    { to: "taro@example.jp", ...leaveNoticeMail(config, "2028-01-01") },
+    { to: "taro@example.jp", ...unusedErasedMail(config) },
     {
       to: "taro@example.jp",
       ...eventMessageMail(config, EVENT, FRIDAY, { subject: "連絡", body: "見て: https://a.jp" }),

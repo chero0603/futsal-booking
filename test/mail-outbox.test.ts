@@ -6,7 +6,10 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
+import { memberLine } from "../src/domain/retention.ts";
+import { cleanup } from "../src/infra/db/cleanup.ts";
 import { enqueueIfChanged, mailOutboxStore } from "../src/infra/db/mail-outbox.ts";
+import { noticeUnused } from "../src/infra/db/unused-members.ts";
 import { createLogger } from "../src/infra/log.ts";
 import { MaybeSent } from "../src/infra/maybe-sent.ts";
 import { dispatch } from "../src/infra/notification-outbox.ts";
@@ -526,4 +529,48 @@ test("画面の操作の後の処理は、週のまとめを送らない", async
   assert.deepEqual(o.sent, []);
   await o.deliver();
   assert.deepEqual(o.receivers(), ["umi-a", "umi-b"]);
+});
+
+test("1 年使っていない会員への予告は、朝 10 時から、ほかの人への 1 通ずつのメールの後に送る。送れなければ、24 時間試してやめ、やり直せるように残す", async () => {
+  const { db, binding, addUser } = facilityDb();
+  for (let i = 0; i < 20; i++) addUser(`m${i}`, `m${i}@example.jp`);
+  db.exec(`UPDATE "user" SET "createdAt" = '2025-01-01T00:00:00.000Z'`);
+  const today = "2026-12-25";
+  assert.equal(await noticeUnused(binding, memberLine(timeOf(today, h(3, 23))), { subject: "予告", text: "" }), 20);
+  const sent: string[] = [];
+  let isDown = false;
+  /** date の 0 時から minute 分の、1 分ごとの処理。送れたか、断られた件名 */
+  const cron = async (date: string, minute: number) => {
+    mock.timers.setTime(timeOf(date, minute).getTime());
+    sent.length = 0;
+    await dispatch(
+      binding,
+      mailOnly(async ({ subject }) => {
+        sent.push(subject);
+        if (isDown) throw new Error("断られた");
+      }),
+      quiet,
+      EVERY_MINUTE,
+    );
+    return [...sent];
+  };
+  const left = () => db.prepare('SELECT "id" FROM "mailOutbox"').all().length;
+  assert.deepEqual(await cron(today, h(9, 59)), []);
+  await mailOutboxStore(binding).enqueue(mail("予約の確認"), timeOf(today, h(10)));
+  assert.deepEqual(await cron(today, h(10)), ["予約の確認", ...times(14, "予告")]);
+  isDown = true;
+  assert.equal((await cron(today, h(10, 1))).length, 6);
+  for (const hour of [12, 18, 23]) assert.equal((await cron(today, h(hour))).length, 6, `${hour} 時`);
+  assert.equal((await cron("2026-12-26", h(9, 59))).length, 6);
+  isDown = false;
+  assert.deepEqual(await cron("2026-12-26", h(10)), [], "24 時間でやめる");
+  assert.equal(left(), 6, "送れなかった分は、次の日の掃除まで残る");
+  // 2 日後の処理が、送れなかった 6 人にだけ、もう一度予告する
+  await cleanup(binding, timeOf("2026-12-27", h(3, 23)));
+  assert.equal(
+    await noticeUnused(binding, memberLine(timeOf("2026-12-27", h(3, 23))), { subject: "予告", text: "" }),
+    6,
+  );
+  assert.equal((await cron("2026-12-27", h(10))).length, 6);
+  mock.timers.setTime(at(0).getTime());
 });

@@ -3,12 +3,15 @@ export type LogEvent =
   | { event: "http.failed"; http_status: number }
   // 情報を消したお客さんの人数と、消さずに数えただけのとき（設定 AUTO_ERASE が count）の、消えるはずの人数
   | { event: "customer.erased" | "customer.erase_counted"; people: number }
+  // 使っていない会員の、予告した人数・消した人数と、count のときの、予告するはずの人数
+  | { event: "member.noticed" | "member.erased" | "member.notice_counted"; people: number }
   | {
       event:
         | "config.invalid"
         | "cleanup.failed"
         | "court_day.record_failed"
         | "customer.erase_failed"
+        | "member.sweep_failed"
         | "notification.retry"
         | "notification.dispatch_failed"
         | "notification.enqueue_failed"

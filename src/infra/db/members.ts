@@ -50,6 +50,17 @@ export const memberStore = (db: D1Database) => ({
 
   find: (id: string) => one(db.prepare(`SELECT ${COLUMNS} FROM "user" WHERE "id" = ?`).bind(id), member),
 
+  /** 日 on（YYYY-MM-DD）までに停止し、いまも停止中の会員（停止した日の古い順） */
+  suspendedUntil: (on: string) =>
+    all(
+      db
+        .prepare(
+          `SELECT ${COLUMNS} FROM "user" WHERE "banned" = 1 AND substr("banReason", 1, 10) <= ? ORDER BY "banReason", "id"`,
+        )
+        .bind(on),
+      member,
+    ),
+
   /**
    * メールアドレスを書き換え（確認済みにする）、通知を送信待ちに入れ、操作の記録を残し、ログイン中の端末をすべてログアウトする。
    * ほかの会員が使っているアドレスや今と同じアドレスなら、何もせず false を返す。すべて同じトランザクションで、

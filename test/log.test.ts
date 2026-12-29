@@ -34,7 +34,7 @@ test("並行処理と子の分離、許可項目。同じイベントは 1 回�
   assert.match(lines[2] ?? "", /background/);
 });
 
-test("人数の付くイベント（情報を消したお客さん）は、INFO で、人数だけを出す。ほかは ERROR で、人数は出さない", () => {
+test("人数の付くイベント（情報を消したお客さんと、予告して消した会員）は、INFO で、人数だけを出す。ほかは ERROR で、人数は出さない", () => {
   const lines: [string, boolean][] = [];
   const log = createLogger("cron", (line, isInfo) => lines.push([line, isInfo]));
   const erased = { event: "customer.erased", people: 12, ids: ["秘密"], name: "秘密" } satisfies {
@@ -46,6 +46,9 @@ test("人数の付くイベント（情報を消したお客さん）は、INFO 
   log.emit(erased);
   log.emit({ event: "customer.erase_counted", people: 3 });
   log.emit({ event: "customer.erase_failed" });
+  for (const event of ["member.noticed", "member.erased", "member.notice_counted"] as const)
+    log.emit({ event, people: 100 });
+  log.emit({ event: "member.sweep_failed" });
   const shown = lines.map(([line, isInfo]) => {
     const { timestamp, operation_id: operationId, ...rest } = z.record(z.string(), z.unknown()).parse(JSON.parse(line));
     assert.ok(timestamp && operationId);
@@ -56,6 +59,10 @@ test("人数の付くイベント（情報を消したお客さん）は、INFO 
     [{ ...base, severity: "INFO", event: "customer.erased", people: 12 }, true],
     [{ ...base, severity: "INFO", event: "customer.erase_counted", people: 3 }, true],
     [{ ...base, severity: "ERROR", event: "customer.erase_failed" }, false],
+    [{ ...base, severity: "INFO", event: "member.noticed", people: 100 }, true],
+    [{ ...base, severity: "INFO", event: "member.erased", people: 100 }, true],
+    [{ ...base, severity: "INFO", event: "member.notice_counted", people: 100 }, true],
+    [{ ...base, severity: "ERROR", event: "member.sweep_failed" }, false],
   ]);
 });
 
