@@ -1,5 +1,6 @@
 import { html } from "hono/html";
 import { alert, type Html, passkeyButton, postButton } from "../../http/views/layout.ts";
+import { socialButton } from "../../http/views/social.ts";
 
 export function reauthBody(v: {
   purpose: string;
@@ -15,8 +16,8 @@ export function reauthBody(v: {
 ${alert(v.error)}
 <div class="stack">
 ${v.passkey ? passkeyButton("reauth", "/reauth/done", "顔・指紋で確認") : ""}
-${v.line ? postButton("/reauth/line", "LINEで確認", "btn btn-line") : ""}
-${v.google ? postButton("/reauth/google", "Googleで確認", "btn btn-google") : ""}
+${v.line ? socialButton("line", "/reauth/line") : ""}
+${v.google ? socialButton("google", "/reauth/google") : ""}
 ${v.email ? postButton("/reauth/email", `メール（${v.email}）にコードを送る`, "btn btn-plain") : ""}
 <a class="btn btn-plain" href="/reauth/cancel">やめる</a>
 </div>`;
