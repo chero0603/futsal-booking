@@ -1,7 +1,6 @@
 // LINE の解除と退会の前に、LINE の画面を通って、LINE に出した許可を取り消す（docs/data-retention.md「退会」）。解除（src/features/link）と退会
 // （src/features/account）の画面で使う。取り消しそのものは src/infra/line-revocation.ts
 import {
-  BY_YOURSELF,
   linePermission,
   type LinePermission,
   REVOKED_COOKIE,
@@ -14,6 +13,7 @@ import type { C, Session } from "./context.ts";
 import { inApp } from "./in-app.ts";
 import { isOtherMember, reopen } from "./opened-by.ts";
 import { requireFresh } from "./session.ts";
+import { BY_YOURSELF } from "./views/line-permission.ts";
 
 /** 会員 userId が LINE に出した許可。アプリの中と、LINE の設定が無い環境では、LINE の画面へ送れない */
 export const loadLinePermission = async (c: C, userId: string) =>

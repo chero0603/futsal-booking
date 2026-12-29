@@ -42,7 +42,7 @@
 | `GET` `POST` `/admin/tenants/:id/invite` | メールアドレス | `/admin/tenants/:id` へ（停止中と所属済みは断る） | 代表者への招待（リンクなし） | 通知の失敗は共通のイベント | なし |
 | `POST` `/admin/tenants/:id/invitations/:invitationId/cancel` | 招待の ID（その施設の参加待ちだけ） | `/admin/tenants/:id` へ | なし | なし | なし |
 | `POST` `/admin/tenants/:id/:operation{disable\|enable}` | なし | `/admin/tenants/:id` へ | なし | なし | なし |
-| `GET` `/admin/members` | なし | 会員の検索の画面。本人確認つき | なし | なし | なし |
+| `GET` `/admin/members` | なし | 会員の検索の画面と、停止から 1 年たった会員の一覧（下の検索と同じ項目。連絡先は伏せる）。本人確認つき | なし | なし | なし |
 | `POST` `/admin/members` | 探す値（メールアドレス・携帯電話番号・会員の ID。完全一致だけ。URL に載せず、画面にも戻さない） | 会員の一覧（ユーザーネーム・お名前・伏せた連絡先・ID）。本人確認つき | なし | なし | なし |
 | `GET` `/admin/members/:id` | `?done`（決まったコードだけを文に引く） | 会員のユーザーネーム・お名前・伏せた連絡先・登録日時（停止中なら、停止した日と理由も）と、書き換え・解除のフォーム。本人確認つき | なし | なし | なし |
 | `GET` `POST` `/admin/members/:id/email` | 新しいメールアドレス、理由 | `/admin/members/:id` へ（ほかの会員のアドレスは断る） | 前（確認済みのとき）と新しいアドレスへの通知（リンクなし） | 通知の失敗は共通のイベント | 会員のセッションをすべて消す |

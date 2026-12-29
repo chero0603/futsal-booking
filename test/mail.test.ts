@@ -20,6 +20,7 @@ import {
 import { eventMessageMail } from "../src/domain/booking-mail.ts";
 import { timeOf } from "../src/domain/jst.ts";
 import { type Figures, spansOf, type Summary } from "../src/domain/stats.ts";
+import { BY_YOURSELF } from "../src/http/views/line-permission.ts";
 import { appConfig } from "./helpers.ts";
 
 const config = appConfig({ appName: "テスト会員", baseUrl: "https://member.example.jp" });
@@ -136,6 +137,7 @@ LINEでログインしたことのある方へ
 テスト会員
 テスト会員からのメールにリンクは入っていません。リンク付きのメールは開かずに削除してください。`,
   );
+  assert.ok(text.includes(BY_YOURSELF), "許可の外し方は、画面の文と同じ");
 });
 
 test("1 年使われなかった会員を消した後の知らせ: 消した理由と、もう一度使うときは新しく登録することを書く", () => {

@@ -2,7 +2,6 @@
 import type { AppConfig } from "../config.ts";
 import { ADMIN_INVITE_DAYS } from "./admin.ts";
 import { addDays, dateOf } from "./jst.ts";
-import { BY_YOURSELF } from "./line-permission.ts";
 import type { PushMessage } from "./push.ts";
 import { dayText, longDate } from "./schedule.ts";
 import { FIGURES, figureLines, spanText, type Summary } from "./stats.ts";
@@ -128,6 +127,8 @@ export const accountDeletedMail = (config: AppConfig, to: string, when: string) 
     doubt: config.supportUrl ? "お問い合わせ先へご連絡ください。" : "運営へお問い合わせください。",
   });
 
+/** 自分で LINE の許可を外す所。画面の文（src/http/views/line-permission.ts の BY_YOURSELF）と同じ。画面は domain を読まないので、別に置く */
+const BY_YOURSELF = "LINEアプリの「設定」→「アカウント」→「連動アプリ」から、ご自分で外せます。";
 /**
  * 1 年使っていない会員への予告（docs/data-retention.md「1 年使っていない会員」）。eraseOn は、消す日。アドレスが別の人の手に渡っていることが
  * あるので、名前・予約・施設は書かない。宛先は、送信待ちに入れるときに決まる（src/infra/db/unused-members.ts）

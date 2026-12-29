@@ -2,7 +2,7 @@
 import { html } from "hono/html";
 import { CODE_LENGTH } from "../../http/fields.ts";
 import type { Html } from "../../http/views/layout.ts";
-import { BY_YOURSELF } from "../../domain/line-permission.ts";
+import { BY_YOURSELF } from "../../http/views/line-permission.ts";
 import { keptAfterLeaving, type KeptFor } from "../../http/views/pages.ts";
 
 type RecoveryView = {
