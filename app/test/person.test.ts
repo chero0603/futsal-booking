@@ -1,7 +1,7 @@
 // ログインが切れた後と、使う人が替わった後に、前の人の画面を残さないこと（#272）。同じ人がログインし直したら、打ちかけの画面に戻れること。
 // 使う人は、画面が知らせる印（src/http/opened-by.ts の appMarks）で見分ける
 import assert from "node:assert/strict";
-import { afterEach, mock, test } from "node:test";
+import { afterEach, beforeEach, mock, test } from "node:test";
 import {
   appeared,
   type Change,
@@ -24,13 +24,19 @@ const GUEST = ["g@"];
 const NOBODY: string[] = [];
 const [LOGIN, OTHER] = [true, false];
 
+/**
+ * どのテストも、スマホの時計が、日本時間の昼の 12 時から始める。いつ流しても、下の clock が同じ日になるように（前の日だと、日付が変わったときの
+ * 読み直しが、ここで確かめるものに混ざる。日付の読み直しは stale.test.ts）
+ */
+const NOON = Date.parse("2026-12-25T12:00:00+09:00");
+beforeEach(() => mock.timers.enable({ apis: ["Date"], now: NOON }));
 const closers: (() => void)[] = [];
 afterEach(() => {
   for (const close of closers.splice(0)) close();
   mock.timers.reset();
 });
 /** 画面をサーバーに求めた時刻。呼ぶたびに進む */
-let clock = Date.now() - 10_000_000;
+let clock = NOON - 10_000_000;
 const later = () => (clock += 1000);
 
 /**
@@ -65,6 +71,13 @@ function openTab(at: { isSeen: boolean; isReachable?: boolean } = { isSeen: fals
     appeared(tab, startedAt, false);
     if ("told" in fresh) sending = fresh.told({ startedAt, who, isAnswer }, sending);
   };
+  /** 出ている画面が読み終わった */
+  const finish = async (who: string[] | null, isLoggingIn: boolean, startedAt: number) => {
+    const before = sending;
+    sending = null;
+    await fresh.arrived({ startedAt, who, isLoggingIn }, before);
+    loaded(tab);
+  };
   return {
     tab,
     did,
@@ -78,11 +91,9 @@ function openTab(at: { isSeen: boolean; isReachable?: boolean } = { isSeen: fals
       // 作り直したら、前の画面が読み終わった知らせは届かない
       if (did.length > length) return;
       appeared(tab, startedAt, false);
-      const before = sending;
-      sending = null;
-      await fresh.arrived({ startedAt, who, isLoggingIn }, before);
-      loaded(tab);
+      await finish(who, isLoggingIn, startedAt);
     },
+    finish,
     type: () => appeared(tab, tab.startedAt, true),
     send: (isLeaving = false) => {
       sending = { ...sent(tab, isLeaving), at: later() };
@@ -501,7 +512,7 @@ test("使う人が替わる前に求めた画面が、後から届いても、�
 });
 
 test("スマホの時計が戻って、前の画面を求めた時刻がいまより先になっても、ログインが切れたと分かる", async () => {
-  mock.timers.enable({ apis: ["Date"], now: clock + 1_000_000 });
+  mock.timers.setTime(clock + 1_000_000);
   const phone = await using(A);
   mock.timers.setTime(clock - 300_000);
   await phone.mypage.show(NOBODY, LOGIN, clock - 300_000);
@@ -509,7 +520,7 @@ test("スマホの時計が戻って、前の画面を求めた時刻がいま�
 });
 
 test("スマホの時計が戻り、前の画面を求めた時刻の直前に求めた別の人の画面が、その時刻の後に届いても、使う人が替わったと分かる", async () => {
-  mock.timers.enable({ apis: ["Date"], now: clock + 1_000_000 });
+  mock.timers.setTime(clock + 1_000_000);
   const phone = await using(A);
   mock.timers.setTime(clock - 300_000);
   await phone.mypage.show(NOBODY, LOGIN, clock - 300_000);
@@ -746,14 +757,45 @@ test("登録なしで使い始めた人が会員になり、ログインが切�
   }
 });
 
-test("前の人の画面が戻る履歴に残っているタブを、ログインが切れたと分かって読み直している間は、もう一度知らされても、隠したままにする", async () => {
+test("前の人の画面が戻る履歴に残っているタブを、ログインが切れたと分かって読み直している間は、もう一度知らされても、前の画面が読み終わっても、隠したままにする", async () => {
   const { mypage, booked } = await expired(A);
   // B の画面で打って、次の画面へ進んだ。どちらも読み終わっていない
   mypage.pass(B);
   mypage.type();
   mypage.pass(B);
+  const asked = later();
   for (let n = 0; n < 2; n++) {
     await booked.show(NOBODY, LOGIN);
     assert.deepEqual([mypage.did, mypage.hidden()], [["reload"], "page"]);
+  }
+  // 読み直す前の画面が、いま読み終わっても同じ
+  await mypage.finish(B, OTHER, mypage.tab.startedAt);
+  assert.deepEqual([mypage.did, mypage.hidden()], [["reload"], "page"]);
+  // 読み直す前に求めた画面が、後から届いて、そこに打っても同じ（見せると、打ったものが、読み直した画面が出たときに消える）
+  mypage.pass(B, asked);
+  mypage.type();
+  await mypage.finish(B, OTHER, asked);
+  assert.deepEqual([mypage.did, mypage.hidden()], [["reload"], "page"]);
+});
+
+test("ログインが切れたとほかのタブで分かった後に、本人の画面が届き、読み終わる前に欄に打ったら、読み終わったときに、打った画面を見せる。ほかの人の画面も残っていれば、そこへは戻さない", async () => {
+  for (const [first, hidden] of [
+    [A, null],
+    [B, "back"],
+  ] as const) {
+    const [mypage, booked] = [openTab({ isSeen: true }), openTab()];
+    await mypage.show(NOBODY);
+    mypage.pass(first);
+    mypage.pass(A);
+    mypage.send();
+    const asked = later();
+    await booked.show(NOBODY, LOGIN);
+    mypage.pass(A, asked);
+    assert.deepEqual([mypage.did, mypage.hidden()], [[], "page"]);
+    mypage.type();
+    // 読み終わるまでは、隠したまま
+    assert.equal(mypage.hidden(), "page");
+    await mypage.finish(A, OTHER, asked);
+    assert.deepEqual([mypage.did, mypage.hidden(), mypage.tab.isEditing], [[], hidden, true], first.join());
   }
 });
