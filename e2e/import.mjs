@@ -1,5 +1,5 @@
 // 取り込みの e2e の部品（施設「とりこみ」とスタッフとコートを足す、名簿を作る、取り込みの画面を進める）。29-import.mjs・29-import-stop.mjs・
-// 29-import-uses.mjs（予約と休業）・29-import-parts.mjs（分けた分の読み方と、受け取る量）・29-import-setup.mjs（公開するまでの一覧）が使う
+// 29-import-courts.mjs（途中で止まったとき）・29-import-uses.mjs（予約と休業）・29-import-parts.mjs（分けた分の読み方と、受け取る量）・29-import-setup.mjs（公開するまでの一覧）が使う
 import { addFacility, heading, openAs, openCourts, press, WIDE } from "./facility.mjs";
 import { B, db, q } from "./harness.mjs";
 

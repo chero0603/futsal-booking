@@ -63,7 +63,6 @@ await step(
     assert.equal(await page.locator("[data-people] li").count(), 498);
     assert.deepEqual(await errors(), [
       "250 行目：電話番号かメールアドレスの、どちらかを入力してください。",
-      "250 行目：電話番号かメールアドレスの、どちらかを入力してください。",
       "450 行目：10 行目の人と、名前と電話番号が同じです。同じ人なら、このままで、1 人だけ入ります。",
     ]);
     assert.ok(await page.locator("[data-rest]").isVisible());
@@ -79,8 +78,9 @@ await step(
     assert.deepEqual(saved(), []);
     doing();
 
-    // 誤りの一覧から欄へ移り、直してから取り込む
-    await page.click('[data-error-summary] a[href="#250-email"]');
+    // 誤りの一覧から欄へ移り、直してから取り込む。連絡先の無い人は、次の欄（メールアドレス）を入れてもよい
+    await page.click('[data-error-summary] a[href="#250-phone"]');
+    await page.keyboard.press("Tab");
     await page.keyboard.type("sugu@example.com");
     await run();
     await heading(page, DONE);
@@ -160,7 +160,6 @@ await step(
     const over = { 5: LOST, 10: mail(10, "08011110010"), 300: mail(300, "08011110300") };
     await confirm(tableOf(1020, over));
     assert.deepEqual(await errors(), [
-      "5 行目：電話番号かメールアドレスの、どちらかを入力してください。",
       "5 行目：電話番号かメールアドレスの、どちらかを入力してください。",
       "300 行目：10 行目の人と、メールアドレスが同じです。同じ人なら、このままで、1 人だけ入ります。",
     ]);

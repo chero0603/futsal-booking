@@ -7,7 +7,6 @@ import { staffActor } from "../../http/actor.ts";
 import type { C } from "../../http/context.ts";
 import { errorOn } from "../../http/fields.ts";
 import { USE_RULES } from "../../http/forms.ts";
-import type { OpenedFacility } from "../../http/staff.ts";
 import { lineError, nameKey, reasonOf, type Sent, sentRows, type SheetOf } from "./sheet.ts";
 import {
   type Checked,
@@ -25,6 +24,7 @@ import {
   timeProblem,
   type Use,
   type UseRow,
+  writtenOf,
 } from "./uses.ts";
 import type { Words } from "./views.ts";
 
@@ -34,8 +34,6 @@ type Store = C["var"]["store"]["importUses"];
 type Closure = Parameters<Store["addClosures"]>[2][number];
 type Own = Awaited<ReturnType<Store["lookClosures"]>>["own"][number];
 
-/** 「すべてのコート」を選んだときの値 */
-const ALL = { id: "all", name: "すべてのコート" };
 const WORDS: Words = {
   title: "休業を取り込む",
   unit: "件",
@@ -64,14 +62,21 @@ const rowsOf = (sent: Sent) =>
   });
 
 type Place = ReturnType<typeof placeOf>;
+type Courts = Place["courts"];
+const surfacesOf = (courts: Courts) => [...new Set(courts.flatMap(({ id, parts }) => parts ?? [id]))];
+/**
+ * 「すべてのコート」。ID は、使う面をつないだもの。確かめた後にコートを隠すか足すと、同じ ID が無くなり、確かめたときと違う面では入らない
+ * （イベントの courtSets と同じ）。面が 1 つでも、そのコートの ID と重ならないように「all」を付ける
+ */
+const allOf = (courts: Courts) => ({
+  id: ["all", ...surfacesOf(courts).toSorted()].join("+"),
+  name: "すべてのコート",
+});
 /** 選べるもの（コートの ID か ALL）ごとの、休むコート（targets）と、使う面 */
 const targetsIn = ({ courts }: Place) =>
   new Map(
-    [...courts.map((court) => ({ ...court, targets: [court] })), { ...ALL, targets: courts }].map(
-      ({ id, name, targets }) => [
-        id,
-        { targets, on: [...new Set(targets.flatMap((court) => court.parts ?? [court.id]))], where: name },
-      ],
+    [...courts.map((court) => ({ ...court, targets: [court] })), { ...allOf(courts), targets: courts }].map(
+      ({ id, name, targets }) => [id, { targets, on: surfacesOf(targets), where: name }],
     ),
   );
 /** 1 行を確かめる関数を作る */
@@ -98,13 +103,13 @@ const isSame = ({ entry, on }: Use<Closure>, [own]: Own[]) =>
   own.courtIds.length === on.length &&
   own.courtIds.every((id) => on.includes(id));
 
-const choicesIn = (o: OpenedFacility) => [...placeOf(o).courts, ALL];
+const choicesIn = ({ courts }: Place) => [...courts, allOf(courts)];
 
 export const closures: SheetOf<Row> = {
   path: "closures",
   menu: "/more",
   lacks: ({ facility }) => (facility.courts.some(({ hidden }) => !hidden) ? null : "先に、コートを足してください。"),
-  groupsOf: (o) => [{ id: "court", label: "コート", choices: choicesIn(o) }],
+  groupsOf: (o) => [{ id: "court", label: "コート", choices: choicesIn(placeOf(o)) }],
   words: WORDS,
   columns: CLOSURE_COLUMNS,
   guess: guessClosureColumns,
@@ -141,7 +146,7 @@ export const closures: SheetOf<Row> = {
     if (!sorted) return null;
     const columns: Column[] = [
       ...TIME_COLUMNS,
-      { id: "courtId", label: "コート", written: "court", choices: choicesOf(choicesIn(o)) },
+      { id: "courtId", label: "コート", written: "court", choices: choicesOf(choicesIn(place)) },
       { id: "note", label: "理由" },
     ];
     const part = partOf(sorted, {
@@ -160,15 +165,10 @@ export const closures: SheetOf<Row> = {
       ...part,
       rows: toCsv(rows.map((row) => [row.n, ...ITEMS.map((id) => row[id])])),
       left: toCsv(
-        sorted.bad.map(({ row, errors }) => [
-          row.n,
-          row.date,
-          row.start,
-          row.end,
-          row.court,
-          row.note,
-          reasonOf(errors),
-        ]),
+        sorted.bad.map(({ row, errors }) => {
+          const written = writtenOf(row, columns);
+          return [row.n, ...CLOSURE_COLUMNS.map(({ id }) => written[id] ?? ""), reasonOf(errors)];
+        }),
       ),
       // 日付は、開いている間にほかの人がやめたときに、その日の表へ移るため（ledger/page.ts の closureLink）
       different: part.different.map(({ n, own }) => ({

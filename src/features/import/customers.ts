@@ -9,13 +9,16 @@ import {
   type Checked,
   checkRows,
   contactColumns,
+  isLost,
   isRestored,
   listOf,
+  NEAR_NOTE,
   peopleOf,
   peopleRows,
   readable,
   type Row,
   seenOf,
+  sharing,
   sortOut,
 } from "./people.ts";
 import { reasonOf, type SheetOf } from "./sheet.ts";
@@ -26,15 +29,20 @@ const FIELDS = [
   { id: "email", label: "メールアドレス" },
   { id: "memberUntil", label: "メンバーの期限" },
 ] as const;
-/** 直す欄は、誤りのある欄だけ。名前と電話番号が同じ人は、違うのが名前かもしれないので、名前とアドレスの欄も出す */
-const fixOf = ({ row, errors, isTwin }: Checked) => {
+/**
+ * 直す欄は、誤りのある欄だけ。連絡先が無い人は、メールアドレスの欄も出す。名前と電話番号が同じ人は、違うのが名前かもしれないので、名前と
+ * アドレスの欄も出す
+ */
+const fixOf = ({ row, person, errors, isTwin }: Checked) => {
   const hasError = (id: string) => errors.some((e) => e.field === `${row.n}-${id}`);
   const isSameName = isTwin && hasError("phone");
+  const isShown = (id: string) =>
+    hasError(id) || (isSameName && id !== "memberUntil") || (isLost(person) && id === "email");
   return {
     n: row.n,
     who: row.name,
     errors,
-    fields: FIELDS.filter(({ id }) => hasError(id) || (isSameName && id !== "memberUntil")).map(({ id, label }) =>
+    fields: FIELDS.filter(({ id }) => isShown(id)).map(({ id, label }) =>
       lineField({ id: `${row.n}-${id}`, label, value: row[id], errors }),
     ),
   };
@@ -44,8 +52,11 @@ const leftOf = ({ row, errors }: Checked) => [...listOf([row]).flat(), reasonOf(
 const lineOf = ({ person: { name, phone, email, memberUntil } }: Checked, today: string) =>
   [name, phone, email, memberUntil && memberLabel(memberUntil, today)].filter(Boolean).join("　");
 
-/** 分けた人数。done は、取り込んだ後か（後なら、入った人を数える）。どの行も、上の 3 つのどれか 1 つに入る */
-function countsOf({ bad, entered, known, fresh, changed }: ReturnType<typeof sortOut>, done: boolean) {
+/**
+ * 分けた人数。done は、取り込んだ後か（後なら、入った人を数える）、near は、新しく入る人のうち、同じ電話番号の人がもういる人の数。どの行も、
+ * 上の 3 つのどれか 1 つに入る
+ */
+function countsOf({ bad, entered, known, fresh, changed }: ReturnType<typeof sortOut>, done: boolean, near: number) {
   const [id, label, people] = done
     ? (["added", "入った人", entered] as const)
     : (["fresh", "新しく入る人", fresh] as const);
@@ -64,6 +75,7 @@ function countsOf({ bad, entered, known, fresh, changed }: ReturnType<typeof sor
       count: people.filter((v) => !v.person.phone).length,
       isRare: true,
     },
+    { id: "near", label: `${label}のうち、同じ電話番号の人が、もういる人`, count: near, isRare: true },
     { id: "known", label: "もう登録されている人（変えずに、とばします）", count: others },
     {
       id: "changed",
@@ -108,6 +120,12 @@ export const customers: SheetOf<Row> = {
     const sorted = sortOut(checked, found, runs);
     const { bad, fresh, different } = sorted;
     if (done && fresh.length) return null;
+    const near = await sharing(
+      c,
+      o.tenant.id,
+      runs,
+      fresh.map((v) => v.person),
+    );
     const today = dateOf(new Date());
     const list = `/staff/t/${o.tenant.id}/customers`;
     return {
@@ -115,12 +133,20 @@ export const customers: SheetOf<Row> = {
       seen: seenOf(good),
       known: seenOf(sorted.known.map((v) => v.person)),
       left: toCsv(bad.map(leftOf)),
-      counts: countsOf(sorted, done),
+      entered: sorted.entered.map(({ row }) => row.n),
+      counts: countsOf(sorted, done, near.size),
       fixes: bad.map(fixOf),
       different: different.map(({ n, id }) => ({ n, href: `${list}/${id}` })),
-      notes: [],
+      notes: [NEAR_NOTE],
       options: "",
-      lists: [{ id: "", label: "新しく入る人を見る", texts: fresh.map((v) => lineOf(v, today)) }],
+      lists: [
+        {
+          id: "near",
+          label: "同じ電話番号の人が、もういる人を見る",
+          texts: fresh.flatMap((v) => (near.has(v.row.n) ? [`${lineOf(v, today)}（${near.get(v.row.n)}）`] : [])),
+        },
+        { id: "", label: "新しく入る人を見る", texts: fresh.map((v) => lineOf(v, today)) },
+      ],
       back: { href: list, label: "お客さんの一覧に戻る" },
     };
   },

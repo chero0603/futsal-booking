@@ -10,7 +10,7 @@ import { recordIfChanged } from "./audit-log.ts";
 import { occupy, withNewCode } from "./bookings.ts";
 import { PARTS, unlessTaken } from "./court-uses.ts";
 import { sameCustomer } from "./customers.ts";
-import { AS_BOOKED, closeRun, closuresOf, isOpen, type RunKind, startRun } from "./imports.ts";
+import { AS_BOOKED, closeRun, closuresOf, isOpen, JUST_CANCELED, type RunKind, startRun } from "./imports.ts";
 import { date, flag, json } from "./rows.ts";
 
 /** 表の n 行目の、コートと時間 */
@@ -125,9 +125,9 @@ const ownClosure = z.object({
   endAt: date,
   note: z.string(),
 });
-/** 表の行（?2 の n）と、同じ表を取り込んだ回（?3）の組み合わせ。ほかの施設の回は除く */
+/** 表の行（?2 の n）と、同じ表を取り込んだ回（?3）の組み合わせ。ほかの施設の回は除く。施設のほかの回を読まないように、この順に引く（CROSS JOIN） */
 const RUNS = `json_each(?2) r CROSS JOIN json_each(?3) run
-  JOIN "importRun" i ON i."id" = run."value" AND i."tenantId" = ?1`;
+  CROSS JOIN "importRun" i ON i."id" = run."value" AND +i."tenantId" = ?1`;
 /** 取り消した回の予約は、行が残っていても、入っていないとする（取り消した後に、同じ表を取り込み直せるように） */
 const OWN_BOOKINGS = `SELECT r."value" AS "n", b."id", b."courtId", b."startAt", b."endAt", b."kind", b."price",
     b."teamName", b."memo", b."status", b."guestMark", p."name"
@@ -242,18 +242,19 @@ async function cancelBookings(db: D1Database, tenantId: string, id: string, acto
       detailSql: `(SELECT count(iif(${AS_BOOKED}, 1, NULL)) || ' 件を取り消し、' || count(iif(${AS_BOOKED}, NULL, 1)) || ' 件を残した'
         FROM "booking" WHERE "importId" = ? AND "status" <> 'canceled')`,
     }),
+    // 予約の回を閉じたときだけ、取り消す（知らない種類の回の予約は、そのまま残す）
     db
       .prepare(
-        `UPDATE "booking" SET "status" = 'canceled', "cancelFee" = 0, "canceledAt" = ?1, "canceledBy" = 'staff', "version" = "version" + 1
-         WHERE "importId" = ?2 AND +"tenantId" = ?3 AND ${AS_BOOKED}`,
+        `UPDATE "booking" SET "status" = 'canceled', "cancelFee" = 0, "canceledAt" = ?3, "canceledBy" = 'staff', "version" = "version" + 1
+         WHERE "importId" = ?1 AND +"tenantId" = ?2 AND ${AS_BOOKED} AND ${JUST_CANCELED}`,
       )
-      .bind(now.toISOString(), id, tenantId),
+      .bind(id, tenantId, now.toISOString()),
     db
       .prepare(
-        `DELETE FROM "courtUse" WHERE "tenantId" = ? AND "bookingId" IN (
-           SELECT "id" FROM "booking" WHERE "importId" = ? AND "status" = 'canceled')`,
+        `DELETE FROM "courtUse" WHERE "tenantId" = ?2 AND "bookingId" IN (
+           SELECT "id" FROM "booking" WHERE "importId" = ?1 AND "status" = 'canceled') AND ${JUST_CANCELED}`,
       )
-      .bind(tenantId, id),
+      .bind(id, tenantId, now.toISOString()),
   ]);
 }
 

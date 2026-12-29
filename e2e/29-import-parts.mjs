@@ -1,9 +1,11 @@
 // e2e の項目: 名簿の取り込みで、画面のスクリプト（src/client/import.client.js）が表を分けて送るとき。分けた行だけでは読み方が決まらない表、空の行、
-// 多すぎて断られたとき、直しが要る行の書き出し、ファイルの文字コード。1 回分の読み方は test/import-screens.test.ts。scripts/e2e.mjs が順に読む
+// 多すぎて断られたとき、直しが要る行の書き出し、ファイルの文字コード、分ごとの数と一覧の
+// まとめ方。1 回分の読み方は test/import-screens.test.ts。scripts/e2e.mjs が順に読む
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
 import { heading, press, textOf } from "./facility.mjs";
+import { db } from "./harness.mjs";
 import { step } from "./helpers.mjs";
 import {
   clear,
@@ -23,7 +25,7 @@ import {
 } from "./import.mjs";
 
 const browser = await chromium.launch();
-const { page, doing, sums, paste, choose, errors, run } = await openImport(browser);
+const { page, doing, sums, paste, choose, errors, confirm, run } = await openImport(browser);
 
 await step(
   "101 行目からの分に、境目の引用符・閉じていない引用符・値の中のタブがあっても、だれも抜けず、誤りにならない",
@@ -326,6 +328,36 @@ await step(
       "このファイルは読めませんでした。エクセルなどで開いて、表をコピーし、上の欄に貼り付けてください。",
     );
     assert.equal(await page.inputValue("#text"), "", "前のファイルの中身は、残さない");
+  },
+);
+
+await step(
+  "同じ電話番号の人がもういれば、100 人ずつに分けた後の方の分だけにいても、人数と、だれがもういるかが出る",
+  async () => {
+    clear();
+    const near = [page.locator("[data-people=near]"), page.getByText("同じ人なら、取り込んだ後に、お客さんの画面で、")];
+    await confirm(tableOf(150));
+    for (const at of near) assert.deepEqual([await at.locator("li").count(), await at.isVisible()], [0, false]);
+    for (const [n, name] of [
+      [120, "前からの人"],
+      [130, "別の人"],
+    ])
+      db.prepare(
+        `INSERT INTO "customer" ("id", "tenantId", "name", "phone", "createdAt") VALUES (?, 'torikomi', ?, ?, '2026-01-01')`,
+      ).run(`mae-${n}`, name, `090${String(n).padStart(8, "0")}`);
+    await confirm(tableOf(150));
+    assert.deepEqual(await sums(), { total: 150, fresh: 150, restored: 150, near: 2, known: 0, bad: 0 });
+    for (const at of near) assert.ok(await at.isVisible());
+    await near[0].locator("summary").click();
+    assert.deepEqual(await near[0].locator("summary, li").allInnerTexts(), [
+      "同じ電話番号の人が、もういる人を見る（2 人）",
+      "名簿 120　09000000120（もういる人：前からの人）",
+      "名簿 130　09000000130（もういる人：別の人）",
+    ]);
+    await run();
+    await heading(page, DONE);
+    assert.deepEqual(await sums(), { total: 150, added: 150, restored: 150, known: 0, bad: 0 });
+    assert.equal(saved().length, 152);
   },
 );
 
