@@ -1,25 +1,11 @@
 // 読み直しの判定の、起きにくい場面: スマホの時計が戻ったときと、リンクの先を待っているとき。ほかの場面は stale.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { changed, shouldRefresh, type Tab, watchChanges } from "../src/stale.ts";
+import { changed, newTab, shouldRefresh, watchChanges } from "../src/stale.ts";
 
 /** 時刻 startedAt に求めた画面が出ているタブ */
 function openTab(startedAt: number) {
-  const tab: Tab = {
-    startedAt,
-    changedAt: 0,
-    leftAt: 0,
-    isEditing: false,
-    hasDraft: false,
-    isWaiting: false,
-    going: null,
-    uses: 0,
-    who: [],
-    isLoggingIn: false,
-    sentBy: [],
-    owner: [],
-    coveredAt: 0,
-  };
+  const tab = Object.assign(newTab(), { startedAt });
   watchChanges(tab, () => {});
   return tab;
 }
