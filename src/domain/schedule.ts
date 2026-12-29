@@ -160,6 +160,12 @@ function markOf(lines: Pick<Line<unknown>, "off" | "starts">[]): "○" | "△" |
   return count >= 4 ? "○" : count ? "△" : "×";
 }
 
+/** 表（schedule の結果）。start から end までが目盛り */
+export type Schedule<U> = Span & {
+  courts: string[];
+  days: { date: string; mark: ReturnType<typeof markOf>; lines: Line<U>[] }[];
+};
+
 /**
  * from から days 日分の表。行は、1 面のコート（使う面をどれも出していない「つなげて貸すコート」は、それ自身を行にする）。
  * つなげて貸すコートだけが借りられる時間も、使う面の行に空きとして出す。start から end までが目盛り。営業時間と、その外に残った
@@ -171,7 +177,7 @@ export function schedule<U extends CourtUse>({
   courts,
   uses,
   ...conditions
-}: Conditions<U> & { from: string; days?: number; courts: Court[] }) {
+}: Conditions<U> & { from: string; days?: number; courts: Court[] }): Schedule<U> {
   const rows = courts
     .filter((court) => !court.parts?.some((id) => courts.some((other) => other.id === id)))
     // この行の面を使うコート。同じ時刻にどれも借りられるなら、先のものを選ぶ
